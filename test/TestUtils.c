@@ -106,7 +106,7 @@ int BSL_TestUtils_LoadBundleFromCBOR(BSL_TestContext_t *test_ctx, const char *cb
         return -1;
     }
 
-    MockBPA_Bundle_t *bundle = test_ctx->mock_bpa_ctr.bundle_ref.data;
+    MockBPA_Bundle_t *bundle = test_ctx->mock_bpa_ctr.bundle;
     assert(bundle != NULL);
 
     res = mock_bpa_ctr_decode(&(test_ctx->mock_bpa_ctr));
@@ -131,6 +131,21 @@ int BSL_TestUtils_EncodeBundleToCBOR(BSL_TestContext_t *test_ctx)
 
     mock_bpa_ctr_sort_blocks(&test_ctx->mock_bpa_ctr);
     int res = mock_bpa_ctr_encode(&test_ctx->mock_bpa_ctr);
+    return res;
+}
+
+int BSL_TestUutils_QueryEmptyPolicy(BSL_TestContext_t *test_ctx, BSL_PolicyLocation_e location)
+{
+    // caching without actual policy registration
+    BSL_SecurityActionSet_t *action_set = BSL_calloc(1, BSL_SecurityActionSet_Sizeof());
+    BSL_SecurityActionSet_Init(action_set);
+
+    int res = BSL_API_QuerySecurity(&test_ctx->bsl, action_set, &(test_ctx->mock_bpa_ctr.bundle_ref), location);
+    assert(BSL_SecurityActionSet_CountOperations(action_set) == 0);
+
+    BSL_SecurityActionSet_Deinit(action_set);
+    BSL_free(action_set);
+
     return res;
 }
 

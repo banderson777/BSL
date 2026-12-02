@@ -133,7 +133,7 @@ int bsl_mock_encode_primary(QCBOREncodeContext *enc, const MockBPA_PrimaryBlock_
     {
         case BSL_BUNDLECRCTYPE_16:
         case BSL_BUNDLECRCTYPE_32:
-            QCBOREncode_AddBytes(enc, mock_bpa_crc_zero((int)blk->crc_type));
+            QCBOREncode_AddBytes(enc, mock_bpa_crc_zero((BSL_BundleCRCType_e)blk->crc_type));
             break;
         default:
             // nothing
@@ -146,7 +146,7 @@ int bsl_mock_encode_primary(QCBOREncodeContext *enc, const MockBPA_PrimaryBlock_
     const UsefulBuf buf = QCBOREncode_RetrieveOutputStorage(enc);
     if (!UsefulBuf_IsNULLOrEmpty(buf))
     {
-        mock_bpa_crc_apply(buf, begin, end, (int)blk->crc_type);
+        mock_bpa_crc_apply(buf, begin, end, (BSL_BundleCRCType_e)blk->crc_type);
     }
 
     return 0;
@@ -167,7 +167,7 @@ int bsl_mock_encode_canonical(QCBOREncodeContext *enc, const MockBPA_CanonicalBl
     {
         case BSL_BUNDLECRCTYPE_16:
         case BSL_BUNDLECRCTYPE_32:
-            QCBOREncode_AddBytes(enc, mock_bpa_crc_zero((int)blk->crc_type));
+            QCBOREncode_AddBytes(enc, mock_bpa_crc_zero((BSL_BundleCRCType_e)blk->crc_type));
             break;
         default:
             // nothing
@@ -180,7 +180,7 @@ int bsl_mock_encode_canonical(QCBOREncodeContext *enc, const MockBPA_CanonicalBl
     const UsefulBuf buf = QCBOREncode_RetrieveOutputStorage(enc);
     if (!UsefulBuf_IsNULLOrEmpty(buf))
     {
-        mock_bpa_crc_apply(buf, begin, end, (int)blk->crc_type);
+        mock_bpa_crc_apply(buf, begin, end, (BSL_BundleCRCType_e)blk->crc_type);
     }
 
     return 0;
@@ -196,7 +196,8 @@ int bsl_mock_encode_bundle(QCBOREncodeContext *enc, const MockBPA_Bundle_t *bund
     MockBPA_BlockList_it_t bit;
     for (MockBPA_BlockList_it(bit, bundle->blocks); !MockBPA_BlockList_end_p(bit); MockBPA_BlockList_next(bit))
     {
-        const MockBPA_CanonicalBlock_t *blk = MockBPA_BlockList_cref(bit);
+        MockBPA_CanonicalBlockPtr_t *const *blk_ptr = MockBPA_BlockList_cref(bit);
+        const MockBPA_CanonicalBlock_t     *blk     = MockBPA_CanonicalBlockPtr_cref(*blk_ptr);
         bsl_mock_encode_canonical(enc, blk);
     }
 

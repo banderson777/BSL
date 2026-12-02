@@ -148,6 +148,28 @@ class TestBibHmacSha(TestAgent):
                 )
             )
 
+    def test_exampleA_1_acceptor_valid_unknown_param(self):
+        input_diag = """\
+[_
+    [7, 0, 0, [2, [1, 2]], [2, [2, 1]], [2, [2, 1]], [0, 40], 1000000],
+    [11, 2, 0, 0, << [1], 1, 1, [2, [2, 1]], [[1, 7], [3, 0], [1001, h'31323334']], [[[1, h'3BDC69B3A34A2B5D3A8554368BD1E808F606219D2A10A846EAE3886AE4ECC83C4EE550FDFB1CC636B904E2F1A73E303DCD4B6CCECE003E95E8164DCC89A156E1']]] >>],
+    [1, 1, 0, 0, h'526561647920746F2067656E657261746520612033322D62797465207061796C6F6164']
+]
+"""
+
+        self._single_test(
+            _TestCase(
+                input_data=input_diag,
+                expected_output=EXAMPLE_A_NO_SEC,
+                sec_src_eid="ipn:1.0",
+                policy_config="data/default-scs/policy-exA.1-accept.json",
+                bundle_dest_loc=BundleDestLoc.APPIN,
+                key_set="data/default-scs/keyset-1.json",
+                input_data_format=DataFormat.CBORDIAG,
+                expected_output_format=DataFormat.CBORDIAG,
+            )
+        )
+
     def test_exampleA_1_acceptor_failure_key_mismatch(self):
         with sc_config_modifier(
             orig=os.path.join(OWNPATH, "data/default-scs/policy-exA.1-accept.json"),
@@ -156,7 +178,7 @@ class TestBibHmacSha(TestAgent):
             self._single_test(
                 _TestCase(
                     input_data=EXAMPLE_A_1_WITH_BIB,
-                    expected_output=".*<ERROR>.* Auth tag result mismatched",
+                    expected_output=".*<ERROR>.*bib hmac result mismatched",
                     sec_src_eid="ipn:1.0",
                     policy_config=polfile_path,
                     bundle_dest_loc=BundleDestLoc.APPIN,
@@ -235,6 +257,72 @@ class TestBibHmacSha(TestAgent):
             )
         )
 
+    def test_BIB_source_primary_block(self):
+        self._single_test(
+            _TestCase(
+                input_data=EXAMPLE_A_NO_SEC,
+                expected_output="""\
+                    [_
+                        [7, 0, 0, [2, [1, 2]], [2, [2, 1]], [2, [2, 1]], [0, 40], 1000000],
+                        [11, 2, 0, 0, << [0], 1, 1, [2, [2, 1]], [[1, 7], [3, 0]], [[[1, h'5D9BDD1E2F043CF971588111F2FE1B847666CFACB7FB403C2468EF92A8EC93DF80B41620DF5BC639D0C355E1CCE6217E17D3B8C5560EDC14ABA3D005196B046E']]] >>],
+                        [1, 1, 0, 0, h'526561647920746F2067656E657261746520612033322D62797465207061796C6F6164']
+                    ]
+                    """,
+                sec_src_eid="ipn:2.1",
+                policy_config="data/default-scs/policy-bib-source-primary.json",
+                bundle_dest_loc=BundleDestLoc.APPIN,
+                key_set="data/default-scs/keyset-1.json",
+                input_data_format=DataFormat.CBORDIAG,
+                expected_output_format=DataFormat.CBORDIAG,
+            )
+        )
+
+    def test_BIB_verify_primary_block(self):
+        self._single_test(
+            _TestCase(
+                input_data="""\
+                    [_
+                        [7, 0, 0, [2, [1, 2]], [2, [2, 1]], [2, [2, 1]], [0, 40], 1000000],
+                        [11, 2, 0, 0, << [0], 1, 1, [2, [2, 1]], [[1, 7], [3, 0]], [[[1, h'5D9BDD1E2F043CF971588111F2FE1B847666CFACB7FB403C2468EF92A8EC93DF80B41620DF5BC639D0C355E1CCE6217E17D3B8C5560EDC14ABA3D005196B046E']]] >>],
+                        [1, 1, 0, 0, h'526561647920746F2067656E657261746520612033322D62797465207061796C6F6164']
+                    ]
+                    """,
+                expected_output="""\
+                    [_
+                        [7, 0, 0, [2, [1, 2]], [2, [2, 1]], [2, [2, 1]], [0, 40], 1000000],
+                        [11, 2, 0, 0, << [0], 1, 1, [2, [2, 1]], [[1, 7], [3, 0]], [[[1, h'5D9BDD1E2F043CF971588111F2FE1B847666CFACB7FB403C2468EF92A8EC93DF80B41620DF5BC639D0C355E1CCE6217E17D3B8C5560EDC14ABA3D005196B046E']]] >>],
+                        [1, 1, 0, 0, h'526561647920746F2067656E657261746520612033322D62797465207061796C6F6164']
+                    ]
+                    """,
+                sec_src_eid="ipn:2.1",
+                policy_config="data/default-scs/policy-bib-verify-primary.json",
+                bundle_dest_loc=BundleDestLoc.APPIN,
+                key_set="data/default-scs/keyset-1.json",
+                input_data_format=DataFormat.CBORDIAG,
+                expected_output_format=DataFormat.CBORDIAG,
+            )
+        )
+
+    def test_BIB_accept_primary_block(self):
+        self._single_test(
+            _TestCase(
+                input_data="""\
+                    [_
+                        [7, 0, 0, [2, [1, 2]], [2, [2, 1]], [2, [2, 1]], [0, 40], 1000000],
+                        [11, 2, 0, 0, << [0], 1, 1, [2, [2, 1]], [[1, 7], [3, 0]], [[[1, h'5D9BDD1E2F043CF971588111F2FE1B847666CFACB7FB403C2468EF92A8EC93DF80B41620DF5BC639D0C355E1CCE6217E17D3B8C5560EDC14ABA3D005196B046E']]] >>],
+                        [1, 1, 0, 0, h'526561647920746F2067656E657261746520612033322D62797465207061796C6F6164']
+                    ]
+                    """,
+                expected_output=EXAMPLE_A_NO_SEC,
+                sec_src_eid="ipn:2.1",
+                policy_config="data/default-scs/policy-bib-accept-primary.json",
+                bundle_dest_loc=BundleDestLoc.APPIN,
+                key_set="data/default-scs/keyset-1.json",
+                input_data_format=DataFormat.CBORDIAG,
+                expected_output_format=DataFormat.CBORDIAG,
+            )
+        )
+
 
 class TestBcbAesGcm(TestAgent):
     def test_exampleA_2_source(self):
@@ -301,6 +389,28 @@ class TestBcbAesGcm(TestAgent):
                 )
             )
 
+    def test_exampleA_2_acceptor_valid_unknown_param(self):
+        input_diag = """\
+[_
+    [7, 0, 0, [2, [1, 2]], [2, [2, 1]], [2, [2, 1]], [0, 40], 1000000],
+    [12, 2, 1, 0, << [1], 2, 1, [2, [2, 1]], [[1, h'5477656C7665313231323132'], [2, 1], [3, h'69C411276FECDDC4780DF42C8A2AF89296FABF34D7FAE700'], [4, 0], [1001, h'31323334']], [[[1, h'EFA4B5AC0108E3816C5606479801BC04']]] >>],
+    [1, 1, 0, 0, h'3A09C1E63FE23A7F66A59C7303837241E070B02619FC59C5214A22F08CD70795E73E9A']
+]
+"""
+
+        self._single_test(
+            _TestCase(
+                input_data=input_diag,
+                expected_output=EXAMPLE_A_NO_SEC,
+                sec_src_eid="ipn:1.0",
+                policy_config="data/default-scs/policy-exA.2-accept.json",
+                bundle_dest_loc=BundleDestLoc.APPIN,
+                key_set="data/default-scs/keyset-1.json",
+                input_data_format=DataFormat.CBORDIAG,
+                expected_output_format=DataFormat.CBORDIAG,
+            )
+        )
+
     def test_exampleA_2_acceptor_failure_key_mismatch(self):
         with sc_config_modifier(
             orig=os.path.join(OWNPATH, "data/default-scs/policy-exA.2-accept.json"),
@@ -318,6 +428,73 @@ class TestBcbAesGcm(TestAgent):
                     expected_output_format=DataFormat.ERR,
                 )
             )
+
+    def test_exampleA_2_acceptor_failure_wrapped_tooshort(self):
+        input_diag = """\
+[_
+    [7, 0, 0, [2, [1, 2]], [2, [2, 1]], [2, [2, 1]], [0, 40], 1000000],
+    [12, 2, 1, 0, << [1], 2, 1, [2, [2, 1]], [[1, h'5477656C7665313231323132'], [2, 1], [3, h'69C411276FEC'], [4, 0]], [[[1, h'EFA4B5AC0108E3816C5606479801BC04']]] >>],
+    [1, 1, 0, 0, h'3A09C1E63FE23A7F66A59C7303837241E070B02619FC59C5214A22F08CD70795E73E9A']
+]
+"""
+
+        self._single_test(
+            _TestCase(
+                input_data=input_diag,
+                expected_output=".*<ERROR>.* Wrapped key size 6 is too small to unwrap",
+                sec_src_eid="ipn:1.0",
+                policy_config="data/default-scs/policy-exA.2-accept.json",
+                bundle_dest_loc=BundleDestLoc.APPIN,
+                key_set="data/default-scs/keyset-1.json",
+                input_data_format=DataFormat.CBORDIAG,
+                expected_output_format=DataFormat.ERR,
+            )
+        )
+
+    def test_exampleA_2_acceptor_failure_wrapped_badlength(self):
+        input_diag = """\
+[_
+    [7, 0, 0, [2, [1, 2]], [2, [2, 1]], [2, [2, 1]], [0, 40], 1000000],
+    [12, 2, 1, 0, << [1], 2, 1, [2, [2, 1]], [[1, h'5477656C7665313231323132'], [2, 1], [3, h'69C411276FECDDC4780DF42C8A2AF89296FABF34D7FAE70000'], [4, 0]], [[[1, h'EFA4B5AC0108E3816C5606479801BC04']]] >>],
+    [1, 1, 0, 0, h'3A09C1E63FE23A7F66A59C7303837241E070B02619FC59C5214A22F08CD70795E73E9A']
+]
+"""
+
+        self._single_test(
+            _TestCase(
+                input_data=input_diag,
+                expected_output=".*<ERROR>.* Wrapped key size 25 is not a multiple of 8",
+                sec_src_eid="ipn:1.0",
+                policy_config="data/default-scs/policy-exA.2-accept.json",
+                bundle_dest_loc=BundleDestLoc.APPIN,
+                key_set="data/default-scs/keyset-1.json",
+                input_data_format=DataFormat.CBORDIAG,
+                expected_output_format=DataFormat.ERR,
+            )
+        )
+
+    def test_exampleA_2_acceptor_failure_wrapped_length_mismatch(self):
+        # The unwrap succeeds, but the key is not correct length for the AEAD alg
+        input_diag = """\
+[_
+    [7, 0, 0, [2, [1, 2]], [2, [2, 1]], [2, [2, 1]], [0, 40], 1000000],
+    [12, 2, 1, 0, << [1], 2, 1, [2, [2, 1]], [[1, h'5477656C7665313231323132'], [2, 1], [3, h'b86e19fac9a921125c62b4fad5d8040d14935ff02a9e9491d06f85b0f7eee67e'], [4, 0]], [[[1, h'EFA4B5AC0108E3816C5606479801BC04']]] >>],
+    [1, 1, 0, 0, h'3A09C1E63FE23A7F66A59C7303837241E070B02619FC59C5214A22F08CD70795E73E9A']
+]
+"""
+
+        self._single_test(
+            _TestCase(
+                input_data=input_diag,
+                expected_output=".*<ERROR>.* Cipher key size needed 16 got 24",
+                sec_src_eid="ipn:1.0",
+                policy_config="data/default-scs/policy-exA.2-accept.json",
+                bundle_dest_loc=BundleDestLoc.APPIN,
+                key_set="data/default-scs/keyset-1.json",
+                input_data_format=DataFormat.CBORDIAG,
+                expected_output_format=DataFormat.ERR,
+            )
+        )
 
     def test_exampleA_2_acceptor_failure_aes_variant(self):
         with sc_config_modifier(
@@ -385,5 +562,25 @@ class TestBcbAesGcm(TestAgent):
                 key_set="data/default-scs/keyset-1.json",
                 input_data_format=DataFormat.CBORDIAG,
                 expected_output_format=DataFormat.ANYCBOR,
+            )
+        )
+
+    def test_fragmented_bundle_source_rejected(self):
+        input_diag = """\
+[_
+    [7, 1, 0, [2, [1, 2]], [2, [2, 1]], [2, [2, 1]], [0, 40], 1000000, 0, 70],
+    [1, 1, 0, 0, h'526561647920746F2067656E657261746520612033322D62797465207061796C6F6164']
+]
+"""
+
+        self._single_test(
+            _TestCase(
+                input_data=input_diag,
+                expected_output=(r".*<ERROR>.*Cannot add BIB or BCB to fragmented bundle"),
+                policy_config="data/default-scs/policy-exA.1-source.json",
+                bundle_dest_loc=BundleDestLoc.APPIN,
+                key_set="data/default-scs/keyset-1.json",
+                input_data_format=DataFormat.CBORDIAG,
+                expected_output_format=DataFormat.ERR,
             )
         )

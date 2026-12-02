@@ -64,12 +64,12 @@ static int MockBPA_GetEid(void *user_data, BSL_HostEID_t *result_eid)
 
 int MockBPA_GetBundleMetadata(const BSL_BundleRef_t *bundle_ref, BSL_PrimaryBlock_t *result_primary_block)
 {
-    if (!bundle_ref || !result_primary_block || !bundle_ref->data)
+    if (!bundle_ref || !result_primary_block || !bundle_ref->handle)
     {
         return -1;
     }
 
-    const MockBPA_Bundle_t *bundle = bundle_ref->data;
+    const MockBPA_Bundle_t *bundle = bundle_ref->handle;
 
     BSL_PrimaryBlock_Init(result_primary_block);
     result_primary_block->field_version              = bundle->primary_block.version;
@@ -96,8 +96,9 @@ int MockBPA_GetBundleMetadata(const BSL_BundleRef_t *bundle_ref, BSL_PrimaryBloc
     MockBPA_BlockList_it_t bit;
     for (MockBPA_BlockList_it(bit, bundle->blocks); !MockBPA_BlockList_end_p(bit); MockBPA_BlockList_next(bit))
     {
-        const MockBPA_CanonicalBlock_t *blk       = MockBPA_BlockList_cref(bit);
-        result_primary_block->block_numbers[ix++] = blk->blk_num;
+        MockBPA_CanonicalBlockPtr_t *const *blk_ptr = MockBPA_BlockList_cref(bit);
+        const MockBPA_CanonicalBlock_t     *blk     = MockBPA_CanonicalBlockPtr_cref(*blk_ptr);
+        result_primary_block->block_numbers[ix++]   = blk->blk_num;
     }
 
     return 0;
@@ -107,12 +108,12 @@ int MockBPA_GetBlockMetadata(const BSL_BundleRef_t *bundle_ref, uint64_t block_n
                              BSL_CanonicalBlock_t *result_canonical_block)
 {
     CHK_ARG_NONNULL(bundle_ref);
-    CHK_ARG_NONNULL(bundle_ref->data);
+    CHK_ARG_NONNULL(bundle_ref->handle);
     CHK_ARG_NONNULL(result_canonical_block);
 
     memset(result_canonical_block, 0, sizeof(*result_canonical_block));
 
-    const MockBPA_Bundle_t *bundle = bundle_ref->data;
+    const MockBPA_Bundle_t *bundle = bundle_ref->handle;
 
     MockBPA_CanonicalBlock_t **found_ptr = MockBPA_BlockByNum_get(bundle->blocks_num, block_num);
     if (found_ptr == NULL)
@@ -120,6 +121,8 @@ int MockBPA_GetBlockMetadata(const BSL_BundleRef_t *bundle_ref, uint64_t block_n
         return -3;
     }
     const MockBPA_CanonicalBlock_t *found_block = *found_ptr;
+
+    ASSERT_POSTCONDITION(found_block->blk_num == block_num);
 
     result_canonical_block->block_num = found_block->blk_num;
     result_canonical_block->flags     = found_block->flags;
@@ -131,12 +134,12 @@ int MockBPA_GetBlockMetadata(const BSL_BundleRef_t *bundle_ref, uint64_t block_n
 
 int MockBPA_ReallocBTSD(BSL_BundleRef_t *bundle_ref, uint64_t block_num, size_t btsd_size)
 {
-    if (!bundle_ref || !bundle_ref->data || block_num == 0 || btsd_size == 0)
+    if (!bundle_ref || !bundle_ref->handle || block_num == 0 || btsd_size == 0)
     {
         return -1;
     }
 
-    MockBPA_Bundle_t *bundle = bundle_ref->data;
+    MockBPA_Bundle_t *bundle = bundle_ref->handle;
 
     MockBPA_CanonicalBlock_t **found_ptr = MockBPA_BlockByNum_get(bundle->blocks_num, block_num);
     if (found_ptr == NULL)
@@ -209,7 +212,7 @@ static void MockBPA_ReadBTSD_Deinit(void *user_data)
 
 static struct BSL_SeqReader_s *MockBPA_ReadBTSD(const BSL_BundleRef_t *bundle_ref, uint64_t block_num)
 {
-    MockBPA_Bundle_t          *bundle    = bundle_ref->data;
+    MockBPA_Bundle_t          *bundle    = bundle_ref->handle;
     MockBPA_CanonicalBlock_t **found_ptr = MockBPA_BlockByNum_get(bundle->blocks_num, block_num);
     if (found_ptr == NULL)
     {
@@ -297,7 +300,7 @@ static void MockBPA_WriteBTSD_Deinit(void *user_data, bool success)
 
 static struct BSL_SeqWriter_s *MockBPA_WriteBTSD(BSL_BundleRef_t *bundle_ref, uint64_t block_num, size_t btsd_size)
 {
-    MockBPA_Bundle_t          *bundle    = bundle_ref->data;
+    MockBPA_Bundle_t          *bundle    = bundle_ref->handle;
     MockBPA_CanonicalBlock_t **found_ptr = MockBPA_BlockByNum_get(bundle->blocks_num, block_num);
     if (found_ptr == NULL)
     {
@@ -336,12 +339,12 @@ static struct BSL_SeqWriter_s *MockBPA_WriteBTSD(BSL_BundleRef_t *bundle_ref, ui
 
 int MockBPA_CreateBlock(BSL_BundleRef_t *bundle_ref, uint64_t block_type_code, uint64_t *block_num)
 {
-    if (!bundle_ref || !bundle_ref->data || !block_num)
+    if (!bundle_ref || !bundle_ref->handle || !block_num)
     {
         return -1;
     }
 
-    MockBPA_Bundle_t *bundle = bundle_ref->data;
+    MockBPA_Bundle_t *bundle = bundle_ref->handle;
 
     if (*block_num == 0)
     {
@@ -352,8 +355,9 @@ int MockBPA_CreateBlock(BSL_BundleRef_t *bundle_ref, uint64_t block_type_code, u
             // should have at least a payload already
             return -2;
         }
+        const MockBPA_CanonicalBlock_t *max_block = *blk_ptr;
         // one beyond the current largest
-        *block_num = (*blk_ptr)->blk_num + 1;
+        *block_num = max_block->blk_num + 1;
     }
     else
     {
@@ -365,7 +369,10 @@ int MockBPA_CreateBlock(BSL_BundleRef_t *bundle_ref, uint64_t block_type_code, u
         }
     }
 
-    MockBPA_CanonicalBlock_t *new_block = MockBPA_BlockList_push_back_new(bundle->blocks);
+    MockBPA_CanonicalBlockPtr_t *new_block_ptr = MockBPA_CanonicalBlockPtr_new();
+    MockBPA_CanonicalBlock_t    *new_block     = MockBPA_CanonicalBlockPtr_ref(new_block_ptr);
+    MockBPA_BlockList_push_back(bundle->blocks, new_block_ptr);
+
     memset(new_block, 0, sizeof(*new_block));
     new_block->blk_num  = *block_num;
     new_block->blk_type = block_type_code;
@@ -379,23 +386,25 @@ int MockBPA_CreateBlock(BSL_BundleRef_t *bundle_ref, uint64_t block_type_code, u
     *block_num = new_block->blk_num;
     BSL_LOG_DEBUG("Created block %" PRIu64, new_block->blk_num);
 
+    MockBPA_CanonicalBlockPtr_release(new_block_ptr);
     return 0;
 }
 
 int MockBPA_RemoveBlock(BSL_BundleRef_t *bundle_ref, uint64_t block_num)
 {
-    if (!bundle_ref || !bundle_ref->data)
+    if (!bundle_ref || !bundle_ref->handle)
     {
         return -1;
     }
 
-    MockBPA_Bundle_t         *bundle      = bundle_ref->data;
+    MockBPA_Bundle_t         *bundle      = bundle_ref->handle;
     MockBPA_CanonicalBlock_t *found_block = NULL;
 
     MockBPA_BlockList_it_t bit;
     for (MockBPA_BlockList_it(bit, bundle->blocks); !MockBPA_BlockList_end_p(bit); MockBPA_BlockList_next(bit))
     {
-        MockBPA_CanonicalBlock_t *blk = MockBPA_BlockList_ref(bit);
+        MockBPA_CanonicalBlockPtr_t **blk_ptr = MockBPA_BlockList_ref(bit);
+        MockBPA_CanonicalBlock_t     *blk     = MockBPA_CanonicalBlockPtr_ref(*blk_ptr);
 
         if (blk->blk_num == block_num)
         {
@@ -411,6 +420,8 @@ int MockBPA_RemoveBlock(BSL_BundleRef_t *bundle_ref, uint64_t block_num)
 
     // Deinit and clear the target block for removal
     BSL_free(found_block->btsd);
+    found_block->btsd     = NULL;
+    found_block->btsd_len = 0;
 
     MockBPA_BlockByNum_erase(bundle->blocks_num, block_num);
     MockBPA_BlockList_remove(bundle->blocks, bit);
@@ -421,12 +432,12 @@ int MockBPA_RemoveBlock(BSL_BundleRef_t *bundle_ref, uint64_t block_num)
 
 int MockBPA_DeleteBundle(BSL_BundleRef_t *bundle_ref, BSL_ReasonCode_t reason)
 {
-    if (!bundle_ref || !bundle_ref->data)
+    if (!bundle_ref || !bundle_ref->handle)
     {
         return -1;
     }
 
-    MockBPA_Bundle_t *bundle = bundle_ref->data;
+    MockBPA_Bundle_t *bundle = bundle_ref->handle;
 
     // Mark the bundle for deletion
     bundle->retain = false;
@@ -492,6 +503,10 @@ int MockBPA_Agent_Init(MockBPA_Agent_t *agent, BSLP_PolicyProvider_t **policy)
         agent->tx_notify_w = fds[1];
     }
 
+    agent->appin.loc  = BSL_POLICYLOCATION_APPIN;
+    agent->appout.loc = BSL_POLICYLOCATION_APPOUT;
+    agent->clin.loc   = BSL_POLICYLOCATION_CLIN;
+    agent->clout.loc  = BSL_POLICYLOCATION_CLOUT;
     // All BSL contexts get the same config
     MockBPA_Agent_BSL_Ctx_t *ctxs[] = {
         &agent->appin,
@@ -535,7 +550,7 @@ int MockBPA_Agent_Init(MockBPA_Agent_t *agent, BSLP_PolicyProvider_t **policy)
         }
     }
 
-    *policy              = BSLP_PolicyProvider_Init(1);
+    *policy              = BSLP_PolicyProvider_New(1);
     agent->appin.policy  = *policy;
     agent->appout.policy = *policy;
     agent->clin.policy   = *policy;
@@ -697,13 +712,12 @@ static void MockBPA_Agent_DumpTelemetry(MockBPA_Agent_t *agent)
 /** Process a single bundle at one of the interaction points.
  *
  * @param[in] agent The agent state, which is not locked for the work thread.
- * @param[in,out] bsl The specific BSL instance to process with.
- * @param loc The interaction point for policy use.
- * @param[in,out] bundle The bundle to process.
+ * @param[in,out] ctx The specific BSL context instance to process with, which
+ * includes the interaction point identifier.
+ * @param[in,out] item The bundle item to process.
  * @return Zero if successful.
  */
-static int MockBPA_Agent_process(MockBPA_Agent_t *agent, MockBPA_Agent_BSL_Ctx_t *ctx, BSL_PolicyLocation_e loc,
-                                 MockBPA_Bundle_t *bundle)
+int MockBPA_Agent_process(MockBPA_Agent_t *agent, MockBPA_Agent_BSL_Ctx_t *ctx, mock_bpa_ctr_t *item)
 {
     int returncode = 0;
     BSL_LOG_INFO("starting");
@@ -717,9 +731,8 @@ static int MockBPA_Agent_process(MockBPA_Agent_t *agent, MockBPA_Agent_BSL_Ctx_t
     BSL_SecurityActionSet_t *action_set = BSL_calloc(1, BSL_SecurityActionSet_Sizeof());
     BSL_SecurityActionSet_Init(action_set);
 
-    BSL_BundleRef_t bundle_ref = { .data = bundle };
     BSL_LOG_INFO("calling BSL_API_QuerySecurity");
-    returncode = BSL_API_QuerySecurity(ctx->bsl, action_set, &bundle_ref, loc);
+    returncode = BSL_API_QuerySecurity(ctx->bsl, action_set, &(item->bundle_ref), ctx->loc);
     if (returncode != 0)
     {
         BSL_LOG_ERR("Failed to query security: code=%d", returncode);
@@ -728,7 +741,7 @@ static int MockBPA_Agent_process(MockBPA_Agent_t *agent, MockBPA_Agent_BSL_Ctx_t
     if (!returncode)
     {
         BSL_LOG_INFO("calling BSL_API_ApplySecurity");
-        returncode = BSL_API_ApplySecurity(ctx->bsl, &bundle_ref, action_set);
+        returncode = BSL_API_ApplySecurity(ctx->bsl, &(item->bundle_ref), action_set);
         if (returncode < 0)
         {
             BSL_LOG_ERR("Failed to apply security: code=%d", returncode);
@@ -764,16 +777,20 @@ static void *MockBPA_Agent_work_over_rx(void *arg)
         }
 
         BSL_LOG_INFO("over_rx item");
-        mock_bpa_ctr_decode(item);
+        if (BSL_SUCCESS != mock_bpa_ctr_decode(item))
+        {
+            BSL_LOG_ERR("failed to decode bundle");
+            mock_bpa_ctr_ptr_release(item_ptr);
+            continue;
+        }
 
-        MockBPA_Bundle_t *bundle = item->bundle_ref.data;
-        if (MockBPA_Agent_process(agent, &agent->appin, BSL_POLICYLOCATION_APPIN, bundle))
+        if (MockBPA_Agent_process(agent, &agent->appin, item))
         {
             BSL_LOG_ERR("failed security processing");
             mock_bpa_ctr_ptr_release(item_ptr);
             continue;
         }
-        if (!bundle->retain)
+        if (!item->bundle->retain)
         {
             BSL_LOG_ERR("bundle was marked to delete by BSL");
             mock_bpa_ctr_ptr_release(item_ptr);
@@ -804,21 +821,20 @@ static void *MockBPA_Agent_work_under_rx(void *arg)
         }
 
         BSL_LOG_INFO("under_rx item");
-        if (mock_bpa_ctr_decode(item))
+        if (BSL_SUCCESS != mock_bpa_ctr_decode(item))
         {
             BSL_LOG_ERR("failed to decode bundle");
             mock_bpa_ctr_ptr_release(item_ptr);
             continue;
         }
 
-        MockBPA_Bundle_t *bundle = item->bundle_ref.data;
-        if (MockBPA_Agent_process(agent, &agent->clin, BSL_POLICYLOCATION_CLIN, bundle))
+        if (MockBPA_Agent_process(agent, &agent->clin, item))
         {
             BSL_LOG_ERR("failed security processing");
             mock_bpa_ctr_ptr_release(item_ptr);
             continue;
         }
-        if (!bundle->retain)
+        if (!item->bundle->retain)
         {
             BSL_LOG_ERR("bundle was marked to delete by BSL");
             mock_bpa_ctr_ptr_release(item_ptr);
@@ -849,14 +865,13 @@ static void *MockBPA_Agent_work_deliver(void *arg)
         }
 
         BSL_LOG_INFO("deliver item");
-        MockBPA_Bundle_t *bundle = item->bundle_ref.data;
-        if (MockBPA_Agent_process(agent, &agent->appout, BSL_POLICYLOCATION_APPOUT, bundle))
+        if (MockBPA_Agent_process(agent, &agent->appout, item))
         {
             BSL_LOG_ERR("failed security processing");
             mock_bpa_ctr_ptr_release(item_ptr);
             continue;
         }
-        if (!bundle->retain)
+        if (!item->bundle->retain)
         {
             BSL_LOG_ERR("bundle was marked to delete by BSL");
             mock_bpa_ctr_ptr_release(item_ptr);
@@ -869,7 +884,7 @@ static void *MockBPA_Agent_work_deliver(void *arg)
 
         {
             uint8_t buf    = 0;
-            int     nbytes = write(agent->tx_notify_w, &buf, sizeof(buf));
+            ssize_t nbytes = write(agent->tx_notify_w, &buf, sizeof(buf));
             if (nbytes < 0)
             {
                 BSL_LOG_ERR("Failed to write: %ld", nbytes);
@@ -897,14 +912,13 @@ static void *MockBPA_Agent_work_forward(void *arg)
         }
 
         BSL_LOG_INFO("forward item");
-        MockBPA_Bundle_t *bundle = item->bundle_ref.data;
-        if (MockBPA_Agent_process(agent, &agent->clout, BSL_POLICYLOCATION_CLOUT, bundle))
+        if (MockBPA_Agent_process(agent, &agent->clout, item))
         {
             BSL_LOG_ERR("failed security processing");
             mock_bpa_ctr_ptr_release(item_ptr);
             continue;
         }
-        if (!bundle->retain)
+        if (!item->bundle->retain)
         {
             BSL_LOG_ERR("bundle was marked to delete by BSL");
             mock_bpa_ctr_ptr_release(item_ptr);
@@ -917,7 +931,7 @@ static void *MockBPA_Agent_work_forward(void *arg)
 
         {
             uint8_t buf    = 0;
-            int     nbytes = write(agent->tx_notify_w, &buf, sizeof(uint8_t));
+            ssize_t nbytes = write(agent->tx_notify_w, &buf, sizeof(uint8_t));
             if (nbytes < 0)
             {
                 BSL_LOG_ERR("Failed to write, got %ld", nbytes);
@@ -955,7 +969,7 @@ void MockBPA_Agent_Stop(MockBPA_Agent_t *agent)
     atomic_store(&agent->stop_state, true);
 
     uint8_t buf    = 0;
-    int     nbytes = write(agent->tx_notify_w, &buf, sizeof(buf));
+    ssize_t nbytes = write(agent->tx_notify_w, &buf, sizeof(buf));
     if (nbytes < 0)
     {
         BSL_LOG_ERR("Failed to write: %ld", nbytes);
@@ -1016,7 +1030,7 @@ int MockBPA_Agent_Exec(MockBPA_Agent_t *agent)
         {
             // no actual data, just clear the pipe
             uint8_t buf;
-            int     nbytes = read(agent->tx_notify_r, &buf, sizeof(uint8_t));
+            ssize_t nbytes = read(agent->tx_notify_r, &buf, sizeof(uint8_t));
             if (nbytes < 0)
             {
                 BSL_LOG_ERR("Cannot read: %ld", nbytes);
@@ -1041,7 +1055,7 @@ int MockBPA_Agent_Exec(MockBPA_Agent_t *agent)
                 mock_bpa_ctr_ptr_t *item_ptr = mock_bpa_ctr_ptr_new();
                 {
                     mock_bpa_ctr_t *item = mock_bpa_ctr_ptr_ref(item_ptr);
-                    BSL_Data_AppendFrom(&item->encoded, got, buf);
+                    BSL_Data_AppendFrom(&item->encoded, (size_t)got, buf);
                 }
                 MockBPA_data_queue_push_move(agent->over_rx, &item_ptr);
             }
@@ -1092,7 +1106,7 @@ int MockBPA_Agent_Exec(MockBPA_Agent_t *agent)
                 assert(item_ptr);
                 {
                     mock_bpa_ctr_t *item = mock_bpa_ctr_ptr_ref(item_ptr);
-                    BSL_Data_AppendFrom(&item->encoded, got, buf);
+                    BSL_Data_AppendFrom(&item->encoded, (size_t)got, buf);
                 }
                 MockBPA_data_queue_push_move(agent->under_rx, &item_ptr);
             }

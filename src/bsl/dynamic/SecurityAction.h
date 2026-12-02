@@ -19,6 +19,9 @@
  * the prime contract 80NM0018D0004 between the Caltech and NASA under
  * subcontract 1700763.
  */
+#ifndef BSLB_SECACTION_H_
+#define BSLB_SECACTION_H_
+
 #include "MLibConfig.h"
 #include "SecOperation.h"
 
@@ -46,14 +49,29 @@ M_ARRAY_DEF(BSL_SecOperList, BSL_SecOper_t, M_OPL_BSL_SecOper_t())
 // NOLINTEND
 /// @endcond
 
+/**
+ * @brief Indicates the validation state of a security action
+ */
+typedef enum
+{
+    /// @brief Security action pending validation
+    BSL_ACTION_VALIDATION_PENDING = 1,
+    /// @brief Security action successfully validated
+    BSL_ACTION_VALIDATION_SUCCESS,
+    /// @brief Security action is invalid
+    BSL_ACTION_VALIDATION_FAILURE,
+} BSL_SecurityAction_ValidationState_t;
+
 struct BSL_SecurityAction_s
 {
-    BSL_SecOperList_t sec_op_list;
-    size_t            err_ct;
-    uint64_t          pp_id;
-    bool              validated;
+    BSL_SecOperList_t                    sec_op_list;
+    size_t                               err_ct;
+    uint64_t                             pp_id;
+    BSL_SecurityAction_ValidationState_t validation_state;
 };
 
 #ifdef __cplusplus
 } // extern C
 #endif
+
+#endif /* BSLB_SECACTION_H_ */

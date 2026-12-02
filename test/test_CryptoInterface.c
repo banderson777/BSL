@@ -37,6 +37,10 @@
 #include <inttypes.h>
 #include <unity.h>
 
+/**
+ * BSL_22, BSL_53, BSL_54, BSL_55, BSL_56, BSL_57 satisfied by the unit tests present in this file.
+ */
+
 static BSL_LibCtx_t bsl;
 
 /**
@@ -407,8 +411,9 @@ void test_encrypt(const char *plaintext_in, const char *keyid)
     res = BSL_Crypto_GenIV(&iv);
     TEST_ASSERT_EQUAL_INT(BSL_SUCCESS, res);
 
-    size_t           pt_size = strlen(plaintext_in);
-    BSL_SeqReader_t *reader  = BSL_TestUtils_FlatReader((const void *)plaintext_in, pt_size);
+    size_t pt_size = strlen(plaintext_in);
+    TEST_ASSERT_GREATER_OR_EQUAL(0, pt_size);
+    BSL_SeqReader_t *reader = BSL_TestUtils_FlatReader((const void *)plaintext_in, pt_size);
     TEST_ASSERT_NOT_NULL(reader);
 
     uint8_t         *ciphertext;
@@ -416,7 +421,7 @@ void test_encrypt(const char *plaintext_in, const char *keyid)
     BSL_SeqWriter_t *writer = BSL_TestUtils_FlatWriter((void *)&ciphertext, &ct_size);
     TEST_ASSERT_NOT_NULL(writer);
 
-    int aes_var = (0 == strcmp(keyid, "Key8")) ? BSL_CRYPTO_AES_256 : BSL_CRYPTO_AES_128;
+    BSL_Crypto_AESVariant_e aes_var = (0 == strcmp(keyid, "Key8")) ? BSL_CRYPTO_AES_256 : BSL_CRYPTO_AES_128;
 
     BSL_Crypto_KeyHandle_t ekey;
     TEST_ASSERT_EQUAL_INT(BSL_SUCCESS, BSL_Crypto_GetRegistryKeyName(keyid, &ekey));
@@ -449,8 +454,9 @@ void test_encrypt(const char *plaintext_in, const char *keyid)
 
     bool              is_key8 = (0 == strcmp(keyid, "Key8"));
     const EVP_CIPHER *cipher  = (is_key8) ? EVP_aes_256_gcm() : EVP_aes_128_gcm();
-    res                       = gcm_decrypt(cipher, ciphertext, ct_size, aad, 2, (unsigned char *)tag.ptr,
-                                            (unsigned char *)((is_key8) ? test_256 : test_128), iv.ptr, iv.len, plaintext, &plaintext_len);
+    res =
+        gcm_decrypt(cipher, ciphertext, (int)ct_size, aad, 2, (unsigned char *)tag.ptr,
+                    (unsigned char *)((is_key8) ? test_256 : test_128), iv.ptr, (int)iv.len, plaintext, &plaintext_len);
     TEST_ASSERT_EQUAL(0, res);
     BSL_Data_Deinit(&tag);
 
@@ -477,6 +483,9 @@ void test_decrypt(const char *plaintext_in, const char *keyid)
 {
     int res;
 
+    size_t pt_size = strlen(plaintext_in);
+    TEST_ASSERT_GREATER_OR_EQUAL(0, pt_size);
+
     BSL_Data_t iv;
     res = BSL_Data_InitBuffer(&iv, 16);
     TEST_ASSERT_EQUAL_INT(BSL_SUCCESS, res);
@@ -494,19 +503,18 @@ void test_decrypt(const char *plaintext_in, const char *keyid)
 
     bool              is_key8 = (0 == strcmp(keyid, "Key8"));
     const EVP_CIPHER *cipher  = (is_key8) ? EVP_aes_256_gcm() : EVP_aes_128_gcm();
-    res                       = gcm_encrypt(cipher, (unsigned char *)plaintext_in, strlen(plaintext_in), aad, 2,
-                                            (unsigned char *)((is_key8) ? test_256 : test_128), iv.ptr, iv.len, ciphertext, &ciphertext_len,
-                                            tag.ptr);
+    res                       = gcm_encrypt(cipher, (unsigned char *)plaintext_in, (int)pt_size, aad, 2,
+                                            (unsigned char *)((is_key8) ? test_256 : test_128), iv.ptr, (int)iv.len, ciphertext,
+                                            &ciphertext_len, tag.ptr);
     TEST_ASSERT_EQUAL(0, res);
     TEST_ASSERT_GREATER_OR_EQUAL_INT(0, ciphertext_len);
 
-    BSL_SeqReader_t *reader = BSL_TestUtils_FlatReader((const void *)ciphertext, ciphertext_len);
+    BSL_SeqReader_t *reader = BSL_TestUtils_FlatReader((const void *)ciphertext, (size_t)ciphertext_len);
 
     uint8_t         *plaintext;
-    size_t           pt_size;
     BSL_SeqWriter_t *writer = BSL_TestUtils_FlatWriter((void *)&plaintext, &pt_size);
 
-    int aes_var = (0 == strcmp(keyid, "Key8")) ? BSL_CRYPTO_AES_256 : BSL_CRYPTO_AES_128;
+    BSL_Crypto_AESVariant_e aes_var = (0 == strcmp(keyid, "Key8")) ? BSL_CRYPTO_AES_256 : BSL_CRYPTO_AES_128;
 
     BSL_Crypto_KeyHandle_t ckey;
     TEST_ASSERT_EQUAL_INT(BSL_SUCCESS, BSL_Crypto_GetRegistryKeyName(keyid, &ckey));
@@ -517,7 +525,7 @@ void test_decrypt(const char *plaintext_in, const char *keyid)
     res = BSL_Cipher_AddAadBuffer(&ctx, aad, 2);
     TEST_ASSERT_EQUAL_INT(BSL_SUCCESS, res);
 
-    res = BSL_Cipher_AddSeq(&ctx, reader, writer, ciphertext_len);
+    res = BSL_Cipher_AddSeq(&ctx, reader, writer, (size_t)ciphertext_len);
     TEST_ASSERT_EQUAL_INT(BSL_SUCCESS, res);
 
     res = BSL_Cipher_SetTag(&ctx, &tag);
@@ -545,7 +553,7 @@ void test_decrypt(const char *plaintext_in, const char *keyid)
 }
 
 TEST_RANGE(<6, 18, 1>)
-void test_crypto_generate_iv(int iv_len)
+void test_crypto_generate_iv(size_t iv_len)
 {
     BSL_Data_t buf;
 
@@ -573,6 +581,11 @@ TEST_CASE("000102030405060708090A0B0C0D0E0F101112131415161718191A1B1C1D1E1F",
 TEST_CASE("000102030405060708090A0B0C0D0E0F101112131415161718191A1B1C1D1E1F",
           "00112233445566778899AABBCCDDEEFF000102030405060708090A0B0C0D0E0F",
           "28C9F404C4B810F4CBCCB35CFB87F8263F5786E2D80ED326CBC7F0E71A99F43BFB988B9B7A02DD21")
+// invalid CEK lengths
+TEST_CASE("000102030405060708090A0B0C0D0E0F", "00", NULL)
+TEST_CASE("000102030405060708090A0B0C0D0E0F", "00112233445566", NULL)
+TEST_CASE("000102030405060708090A0B0C0D0E0F", "001122334455667788", NULL)
+TEST_CASE("000102030405060708090A0B0C0D0E0F", "00112233445566778899AABBCCDDEE", NULL)
 void test_key_wrap(const char *kek, const char *cek, const char *expected)
 {
     // convert strings to bytedata
@@ -594,15 +607,32 @@ void test_key_wrap(const char *kek, const char *cek, const char *expected)
     TEST_ASSERT_EQUAL_INT(BSL_SUCCESS, BSL_Crypto_GetRegistryKeyName("cek", &cek_handle));
 
     BSL_Data_t wrapped_key;
-    BSL_Data_InitBuffer(&wrapped_key, cek_data.len + 8);
-    TEST_ASSERT_EQUAL_INT(BSL_SUCCESS, BSL_Crypto_WrapKey(kek_handle, cek_handle, &wrapped_key));
+    BSL_Data_Init(&wrapped_key);
+    int res = BSL_Crypto_WrapKey(kek_handle, cek_handle, &wrapped_key);
 
-    TEST_ASSERT_TRUE(BSL_TestUtils_IsB16StrEqualTo(expected, wrapped_key));
+    if (expected)
+    {
+        TEST_ASSERT_EQUAL_INT(BSL_SUCCESS, res);
+        TEST_ASSERT_TRUE(BSL_TestUtils_IsB16StrEqualTo(expected, wrapped_key));
+    }
+    else
+    {
+        TEST_ASSERT_NOT_EQUAL_INT(BSL_SUCCESS, res);
+        TEST_ASSERT_EQUAL_size_t(0, wrapped_key.len);
+    }
 
     BSL_Crypto_KeyStats_t stats;
     BSL_Crypto_GetKeyStatistics(kek_handle, &stats);
-    TEST_ASSERT_EQUAL_size_t(1, stats.stats[BSL_CRYPTO_KEYSTATS_TIMES_USED]);
-    TEST_ASSERT_EQUAL_size_t(cek_data.len, stats.stats[BSL_CRYPTO_KEYSTATS_BYTES_PROCESSED]);
+    if (expected)
+    {
+        TEST_ASSERT_EQUAL_size_t(1, stats.stats[BSL_CRYPTO_KEYSTATS_TIMES_USED]);
+        TEST_ASSERT_EQUAL_size_t(cek_data.len, stats.stats[BSL_CRYPTO_KEYSTATS_BYTES_PROCESSED]);
+    }
+    else
+    {
+        TEST_ASSERT_EQUAL_size_t(0, stats.stats[BSL_CRYPTO_KEYSTATS_TIMES_USED]);
+        TEST_ASSERT_EQUAL_size_t(0, stats.stats[BSL_CRYPTO_KEYSTATS_BYTES_PROCESSED]);
+    }
 
     BSL_Crypto_ReleaseKeyHandle(cek_handle);
     BSL_Crypto_ReleaseKeyHandle(kek_handle);
@@ -628,6 +658,10 @@ TEST_CASE("000102030405060708090A0B0C0D0E0F101112131415161718191A1B1C1D1E1F",
 TEST_CASE("000102030405060708090A0B0C0D0E0F101112131415161718191A1B1C1D1E1F",
           "00112233445566778899AABBCCDDEEFF000102030405060708090A0B0C0D0E0F",
           "28C9F404C4B810F4CBCCB35CFB87F8263F5786E2D80ED326CBC7F0E71A99F43BFB988B9B7A02DD21")
+// invalid wrapped lengths
+TEST_CASE("000102030405060708090A0B0C0D0E0F", NULL, "00")
+TEST_CASE("000102030405060708090A0B0C0D0E0F", NULL, "00112233445566")
+TEST_CASE("000102030405060708090A0B0C0D0E0F", NULL, "001122334455667788")
 void test_key_unwrap(const char *kek, const char *expected_cek, const char *wrapped_key)
 {
     // convert strings to bytedata
@@ -637,7 +671,10 @@ void test_key_unwrap(const char *kek, const char *expected_cek, const char *wrap
 
     BSL_Data_t cek_data;
     BSL_Data_Init(&cek_data);
-    TEST_ASSERT_EQUAL(BSL_TestUtils_DecodeBase16_cstr(&cek_data, expected_cek), 0);
+    if (expected_cek)
+    {
+        TEST_ASSERT_EQUAL(BSL_TestUtils_DecodeBase16_cstr(&cek_data, expected_cek), 0);
+    }
 
     BSL_Data_t wrapped_key_data;
     BSL_Data_Init(&wrapped_key_data);
@@ -648,19 +685,38 @@ void test_key_unwrap(const char *kek, const char *expected_cek, const char *wrap
     BSL_Crypto_KeyHandle_t kek_handle;
     TEST_ASSERT_EQUAL_INT(BSL_SUCCESS, BSL_Crypto_GetRegistryKeyName("kek", &kek_handle));
 
-    TEST_ASSERT_EQUAL_INT(BSL_SUCCESS, BSL_Crypto_AddRegistryKeyName("expect", cek_data.ptr, cek_data.len));
-    BSL_Crypto_KeyHandle_t expect_handle;
-    TEST_ASSERT_EQUAL_INT(BSL_SUCCESS, BSL_Crypto_GetRegistryKeyName("expect", &expect_handle));
+    BSL_Crypto_KeyHandle_t expect_handle = NULL;
+    if (expected_cek)
+    {
+        TEST_ASSERT_EQUAL_INT(BSL_SUCCESS, BSL_Crypto_AddRegistryKeyName("expect", cek_data.ptr, cek_data.len));
+        TEST_ASSERT_EQUAL_INT(BSL_SUCCESS, BSL_Crypto_GetRegistryKeyName("expect", &expect_handle));
+    }
 
     BSL_Crypto_KeyHandle_t cek_handle;
-    TEST_ASSERT_EQUAL_INT(BSL_SUCCESS, BSL_Crypto_UnwrapKey(kek_handle, &wrapped_key_data, &cek_handle));
+    int                    res = BSL_Crypto_UnwrapKey(kek_handle, &wrapped_key_data, &cek_handle);
 
-    TEST_ASSERT_TRUE(BSL_Crypto_CompareKeys(expect_handle, cek_handle));
+    if (expected_cek)
+    {
+        TEST_ASSERT_EQUAL_INT(BSL_SUCCESS, res);
+        TEST_ASSERT_TRUE(BSL_Crypto_CompareKeys(expect_handle, cek_handle));
+    }
+    else
+    {
+        TEST_ASSERT_NOT_EQUAL_INT(BSL_SUCCESS, res);
+    }
 
     BSL_Crypto_KeyStats_t stats;
     BSL_Crypto_GetKeyStatistics(kek_handle, &stats);
-    TEST_ASSERT_EQUAL_size_t(1, stats.stats[BSL_CRYPTO_KEYSTATS_TIMES_USED]);
-    TEST_ASSERT_EQUAL_size_t(cek_data.len, stats.stats[BSL_CRYPTO_KEYSTATS_BYTES_PROCESSED]);
+    if (expected_cek)
+    {
+        TEST_ASSERT_EQUAL_size_t(1, stats.stats[BSL_CRYPTO_KEYSTATS_TIMES_USED]);
+        TEST_ASSERT_EQUAL_size_t(cek_data.len, stats.stats[BSL_CRYPTO_KEYSTATS_BYTES_PROCESSED]);
+    }
+    else
+    {
+        TEST_ASSERT_EQUAL_size_t(0, stats.stats[BSL_CRYPTO_KEYSTATS_TIMES_USED]);
+        TEST_ASSERT_EQUAL_size_t(0, stats.stats[BSL_CRYPTO_KEYSTATS_BYTES_PROCESSED]);
+    }
 
     BSL_Data_Deinit(&kek_data);
     BSL_Data_Deinit(&cek_data);
@@ -678,8 +734,8 @@ TEST_CASE("0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b", BSL_CRYPTO_KDF_HKDF_SH
           "3cb25f25faacd57a90434f64d0362f2a2d2d0a90cf1a5a4c5db02d56ecc4c5bf34007208d5b887185865")
 TEST_CASE("0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b", BSL_CRYPTO_KDF_HKDF_SHA_256, "", "", 42,
           "8da4e775a563c18f715f802a063c5a31b8a11f5c5ee1879ec3454e5f3c738d2d9d201395faa4b61a96c8")
-void test_kdf(const char *kdk_hex, int func, const char *salt_hex, const char *info_hex, size_t keylen,
-              const char *expect_hex)
+void test_kdf(const char *kdk_hex, BSL_Crypto_KDFVariant_t func, const char *salt_hex, const char *info_hex,
+              size_t keylen, const char *expect_hex)
 {
     BSL_Data_t kdk_data;
     BSL_Data_Init(&kdk_data);

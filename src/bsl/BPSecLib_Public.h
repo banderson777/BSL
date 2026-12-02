@@ -151,8 +151,8 @@ typedef struct BSL_TlmCounters_s
 
 /** @brief Retrieve copy of the telemetry counters to accumulate in BPA.
  *
- * @param[in] lib           Pointer to BSL context.
- * @param[out] sec_ctx_id       Pointer to the output telemetry structure
+ * @param[in] lib Pointer to BSL context.
+ * @param[out] tlm Pointer to the output telemetry structure to populate.
  * @returns 0 on success, negative on error.
  */
 int BSL_LibCtx_AccumulateTlmCounters(const BSL_LibCtx_t *lib, BSL_TlmCounters_t *tlm);
@@ -163,25 +163,46 @@ int BSL_LibCtx_AccumulateTlmCounters(const BSL_LibCtx_t *lib, BSL_TlmCounters_t 
  */
 typedef struct BSL_HostEID_s
 {
-    void *handle; ///< Opaque pointer for BPA backend to use
+    /** Opaque pointer for the BPA to use.
+     * This is not used by the BSL and initialized to NULL.
+     */
+    void *handle;
 } BSL_HostEID_t;
 
 /** @brief Reference to a EID pattern owned and stored in the BPA.
- *
  */
 typedef struct BSL_HostEIDPattern_s
 {
-    void *handle; ///< Opaque pointer for BPA backend to use
+    /** Opaque pointer for the BPA to use.
+     * This is not used by the BSL and initialized to NULL.
+     */
+    void *handle;
 } BSL_HostEIDPattern_t;
 
-/** @brief Reference to a Bundle owned and stored in the host BPA
- *
- * @note The BSL internally never attempts to dereference the opaque pointer contained here.
+/** @brief Reference to a Bundle owned and stored in the host BPA.
+ * The BSL keeps separate internal state about the bundle being processed.
  */
 typedef struct BSL_BundleRef_s
 {
-    void *data; ///< Opaque pointer, not used by the BSL.
+    /** Opaque pointer for the BPA to use.
+     * This is not used by the BSL and initialized to NULL.
+     */
+    void *handle;
+    /** Internal state for BSL backend use as ::BSL_BundleRefState_t.
+     * This structure is not visible to or needed by the BPA.
+     */
+    struct BSL_BundleRefState_s *bsl_data;
 } BSL_BundleRef_t;
+
+/** Initialize an empty reference state.
+ * @param[out] obj The struct to initialize.
+ */
+void BSL_BundleRef_Init(BSL_BundleRef_t *obj);
+
+/** De-initialize an empty reference state.
+ * @param[in] obj The struct to de-initialize.
+ */
+void BSL_BundleRef_Deinit(BSL_BundleRef_t *obj);
 
 /// @brief IANA "Bundle Status Report Reason Codes" registry @cite rfc9171 @cite rfc9172
 typedef enum BSL_ReasonCode_e
@@ -272,23 +293,44 @@ void BSL_PrimaryBlock_Init(BSL_PrimaryBlock_t *obj);
  */
 void BSL_PrimaryBlock_deinit(BSL_PrimaryBlock_t *obj);
 
+/** Block flags from Section 4.2.4 of RFC 9171 @cite rfc9171
+ * which are pertinent to BPSec.
+ */
+enum BSL_CanonicalBlockFlags_e
+{
+    /// Transmit status report if block can't be processed
+    BSL_BLOCKFLAGS_SEND_STATUS_IF_CANNOT_PROCESS = 0x02,
+    /// Delete bundle if block can't be processed
+    BSL_BLOCKFLAGS_DELETE_BUNDLE_IF_CANNOT_PROCESS = 0x04,
+    /// Discard block if it can't be processed
+    BSL_BLOCKFLAGS_DISCARD_BLOCK_IF_CANNOT_PROCESS = 0x10,
+};
+
 /** @brief Structure containing parsed Canonical Block fields.
  *
  *  @note This contains a *snapshot* of the fields at the time it was queried. It is not a pointer.
  */
 typedef struct BSL_CanonicalBlock_s
 {
-    uint64_t block_num; ///< CBOR-decoded block number (should always be > 0)
-    uint64_t type_code; ///< CBOR-decoded block type code (should be > 0)
-    uint64_t flags;     ///< CBOR-decoded flags field
-    uint64_t crc_type;  ///< CBOR-decoded block CRC Type
-    size_t   btsd_len;  ///< Length in bytes of the BTSD accessible through sequential APIs
+    /// Unique block number (should always be > 0)
+    uint64_t block_num;
+    /// Block type code (should be > 0)
+    uint64_t type_code;
+    /// Block flags (bit masks in ::BSL_CanonicalBlockFlags_e)
+    uint64_t flags;
+    /// Block CRC Type
+    uint64_t crc_type;
+    /** Length in bytes of the BTSD accessible through sequential APIs.
+     * @sa BSL_BundleCtx_ReadBTSD(), BSL_BundleCtx_WriteBTSD()
+     */
+    size_t btsd_len;
 } BSL_CanonicalBlock_t;
 
 /** Dynamic memory callback descriptors used by Dynamic BPA descriptor.
  *
  * These are meant to be used as part of ::BSL_HostDescriptors_t for
  * registering host callbacks.
+ * @since v1.1.0
  */
 typedef struct
 {
@@ -515,16 +557,27 @@ int BSL_API_DeinitLib(BSL_LibCtx_t *bsl);
  * @param[in] desc              Descriptor struct containing callbacks.
  */
 BSL_REQUIRE_CHECK
-int BSL_API_RegisterSecurityContext(BSL_LibCtx_t *lib, uint64_t sec_ctx_id, BSL_SecCtxDesc_t desc);
+int BSL_API_RegisterSecurityContext(BSL_LibCtx_t *lib, int64_t sec_ctx_id, BSL_SecCtxDesc_t desc);
 
 /** @brief Register a Policy Provider module with the BSL.
  * @note The Policy Provider interface is defined by the policy provider descriptor.
  *
- * @param[in,out] lib   Pointer to BSL context.
- * @param[in]     desc  Policy Provider callbacks.
+ * @param[in,out] lib Pointer to BSL context.
+ * @param pp_id The unique policy provider ID number.
+ * @param desc  Policy Provider callbacks.
+ * @returns 0 on success
  */
 BSL_REQUIRE_CHECK
 int BSL_API_RegisterPolicyProvider(BSL_LibCtx_t *lib, uint64_t pp_id, BSL_PolicyDesc_t desc);
+
+/** @brief Deregister a Policy Provider module from the BSL.
+ * If found and removed, the provider de-init function is called on the instance.
+ * @param[in,out] lib Pointer to BSL context.
+ * @param pp_id The unique policy provider ID to remove.
+ * @returns 0 on success
+ * @sa BSL_PolicyDesc_t::deinit_fn
+ */
+int BSL_API_DeregisterPolicyProvider(BSL_LibCtx_t *lib, uint64_t pp_id);
 
 /** @brief Query BSL to populate a `BSL_SecurityActionSet_t` containing security processing instructions.
  *

@@ -93,8 +93,9 @@ typedef struct BSLX_BIB_s
 
 int  BSLX_BIB_InitFromSecOper(BSLX_BIB_t *self, const BSL_BundleRef_t *bundle, const BSL_SecOper_t *sec_oper);
 void BSLX_BIB_Deinit(BSLX_BIB_t *self);
-int  BSLX_BIB_GenIPPT(const BSLX_BIB_t *self, BSL_Data_t *ippt_space);
-int  BSLX_BIB_GenHMAC(BSLX_BIB_t *self, const BSL_Data_t *ippt_data);
+
+/// Internal calculation of HMAC from IPPT data
+int BSLX_BIB_GenHMAC(BSLX_BIB_t *self, const BSL_Data_t *ippt_data);
 
 /**
  * BCB encryption context with crypto primitives.
@@ -118,6 +119,9 @@ typedef struct BSLX_BCB_s
     BSL_Data_t iv;
     BSL_Data_t wrapped_key;
     BSL_Data_t aad;
+
+    /// True if authtag is present in BCB results on accept/verify
+    bool authtag_result_present;
 
     /// Cipher mode variants
     BSL_CipherMode_e crypto_mode;

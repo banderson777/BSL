@@ -53,10 +53,11 @@ struct BSL_SecOper_s
      */
     const BSL_HostEID_t *sec_src_eid;
 
-    /// @brief Policy for handing what to do to the block or bundle if security processing fails.
-    /// @note Currently the implementation is for the Policy Provider to use the policy action on failure to determine
-    /// and execute course of action (e.g., remove block, etc.)
-    BSL_PolicyAction_e policy_action;
+    /** @brief Opaque data supplied and interpreted by the policy provider.
+     * Integer was used for v2.1 to preserve the ABI compatibility with the previous version (v2.0).
+     * Future releases will update this to an opaque pointer, and rename to user_data.
+     */
+    int policy_action;
 
     /// @brief Conclusion state of security operation processing
     BSL_SecOper_ConclusionState_e conclusion;
@@ -76,6 +77,12 @@ struct BSL_SecOper_s
      * target each block no more than once.
      */
     size_t _target_index;
+
+    /**
+     * @brief correlation ID to associate sec ops for combined ASBs. 0 indicates no correlation.
+     * Used only by source role security operations; will have no effect on verify/accept operations.
+     */
+    uint64_t correlation_id;
 
     /// @brief Security parameters used or produced by this operation.
     BSLB_VariantPtrMap_t _params;

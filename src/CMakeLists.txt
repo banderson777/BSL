@@ -65,6 +65,7 @@ target_sources(bsl_crypto
             FILES
                 bsl/crypto/CryptoInterface.h
                 bsl/crypto/KeyLoader.h
+                bsl/crypto/KeyParam.h
                 bsl/crypto/KeyStore.h
     PRIVATE
         bsl/crypto/CryptoInterface.c
@@ -171,6 +172,11 @@ target_link_libraries(bsl_sample_pp PUBLIC bsl_dynamic)
 target_link_libraries(bsl_sample_pp PRIVATE bsl_default_sc bsl_cose_sc)
 target_link_libraries(bsl_sample_pp PUBLIC MLIB::mlib)
 target_link_libraries(bsl_sample_pp PRIVATE Jansson::Jansson)
+install(
+    FILES bsl/sample_pp/config-schema.json
+    DESTINATION ${CMAKE_INSTALL_DATADIR}/${PROJECT_NAME}/sample_pp/
+    COMPONENT devel
+)
 
 # Dynamic backend library
 add_library(bsl_dynamic)
@@ -180,6 +186,7 @@ target_sources(bsl_dynamic
             TYPE HEADERS
             FILES
                 bsl/dynamic/AbsSecBlock.h
+                bsl/dynamic/BundleRefState.h
                 bsl/dynamic/CBOR.h
                 bsl/dynamic/MLibConfig.h
                 bsl/dynamic/SecOperation.h
@@ -194,6 +201,7 @@ target_sources(bsl_dynamic
                 bsl/dynamic/PublicInterfaceImpl.h
     PRIVATE
         bsl/dynamic/AbsSecBlock.c
+        bsl/dynamic/BundleRefState.c
         bsl/dynamic/CBOR.c
         bsl/dynamic/HostInterface.c
         bsl/dynamic/Variant.c

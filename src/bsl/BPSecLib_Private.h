@@ -68,6 +68,7 @@ typedef enum
     BSL_ERR_BUNDLE_OPERATION_FAILED   = -10, ///< Bundle manipulation failed (add/remove or change BTSD)
     BSL_ERR_SECURITY_OPERATION_FAILED = -11, ///< Security operation failed (e.g., BIB did not have enough parameters)
     BSL_ERR_HOST_CALLBACK_FAILED      = -12, ///< Callback to the host BPA returned a non-zero code.
+    BSL_ERR_CORRELATION_MISMATCH      = -13, ///< Correlated security operations do not have matching parameters
 
     /// Policy Errors start at 100
     BSL_ERR_POLICY_FAILED = -100, ///< General error code for errors arising from a Policy Provider
@@ -157,7 +158,7 @@ typedef enum
     BSL_POLICYACTION_UNDEFINED = 0, ///< Placeholder for zero - should never occur.
     BSL_POLICYACTION_NOTHING,       ///< Do nothing, keep the block even if it fails.
     BSL_POLICYACTION_DROP_BLOCK,    ///< Drop on the target block.
-    BSL_POLICYACTION_DROP_BUNDLE    ///< Drop the entire bundle.
+    BSL_POLICYACTION_DROP_BUNDLE    ///< Delete the entire bundle.
 } BSL_PolicyAction_e;
 
 /** Determine if a particular severity is being logged.
@@ -350,16 +351,10 @@ typedef enum
     /// @brief Primary block ID (a special case)
     BSL_BLOCK_TYPE_PRIMARY = 0,
     /// @brief Payload block
-    BSL_BLOCK_TYPE_PAYLOAD                 = 1,
-    BSL_BLOCK_TYPE_BUNDLE_AUTH             = 2,
-    BSL_BLOCK_TYPE_PAYLOAD_INTEGRITY       = 3,
-    BSL_BLOCK_TYPE_PAYLOAD_CONFIDENTIALITY = 4,
-    BSL_BLOCK_TYPE_PREVIOUS_HOP_INSERTION  = 5,
-    BSL_BLOCK_TYPE_PREVIOUS_NODE           = 6,
-    BSL_BLOCK_TYPE_BUNDLE_AGE              = 7,
-    BSL_BLOCK_TYPE_METADATA_EXT            = 8,
-    BSL_BLOCK_TYPE_EXT_SECURITY            = 9,
-    BSL_BLOCK_TYPE_HOP_COUNT               = 10,
+    BSL_BLOCK_TYPE_PAYLOAD       = 1,
+    BSL_BLOCK_TYPE_PREVIOUS_NODE = 6,
+    BSL_BLOCK_TYPE_BUNDLE_AGE    = 7,
+    BSL_BLOCK_TYPE_HOP_COUNT     = 10,
     /// @brief Block Integrity @cite iana:bundle
     BSL_BLOCK_TYPE_BIB = 11,
     /// @brief Block Confidentiality @cite iana:bundle
@@ -483,13 +478,12 @@ typedef enum
 #define BSL_SECROLE_ISVALID(role_value) (((role_value) >= BSL_SECROLE_SOURCE) && ((role_value) <= BSL_SECROLE_ACCEPTOR))
 
 /**
- * RFC 9172-specified block type codes for BIB and BCB.
- * @todo Consider making an RFC9172 header file.
+ * Block type codes for BIB and BCB @cite rfc9172.
  */
 typedef enum
 {
-    BSL_SECBLOCKTYPE_BIB = 11, ///< RFC9172 code for BIB
-    BSL_SECBLOCKTYPE_BCB = 12  ///< RFC9172 code for BCB
+    BSL_SECBLOCKTYPE_BIB = 11, ///< block type code for BIB @cite rfc9172
+    BSL_SECBLOCKTYPE_BCB = 12  ///< block type code for BCB @cite rfc9172
 } BSL_SecBlockType_e;
 
 /// @brief Helper to determine if a given block type is security
@@ -682,10 +676,13 @@ void BSL_SecOper_Set(BSL_SecOper_t *self, const BSL_SecOper_t *src);
  * @param[in] sec_block_num Block ID of security block.
  * @param[in] sec_type Member of ::BSL_SecBlockType_e enum indicating BIB or BCB
  * @param[in] sec_role Member of ::BSL_SecRole_e enum indicating role.
- * @param[in] policy_action Member of ::BSL_PolicyAction_e enum indicating failure policy
+ * @param[in] policy_action data supplied by the policy provider (to be renamed to user_data and made an opaque pointer
+ * in future releases)
+ * @param[in] correlation_id Correlation ID for this operation; 0 indicates no correlation
  */
 void BSL_SecOper_Populate(BSL_SecOper_t *self, int64_t context_id, uint64_t target_block_num, uint64_t sec_block_num,
-                          BSL_SecBlockType_e sec_type, BSL_SecRole_e sec_role, BSL_PolicyAction_e policy_action);
+                          BSL_SecBlockType_e sec_type, BSL_SecRole_e sec_role, int policy_action,
+                          uint64_t correlation_id);
 
 /** Returns true if internal consistency and sanity checks pass
  *
@@ -726,8 +723,8 @@ size_t BSL_SecOper_ResultCount(const BSL_SecOper_t *self);
 
 /** Returns a pointer to the Security Parameter at a given index in the list of all parameters.
  *
- * @param[in] self This security operation
- * @param[in] index Index of security parameter list to retrieve from
+ * @param[in] self This security operation.
+ * @param[in] param_id Unique ID of security parameter list to retrieve.
  * @return Pointer to security result if found, otherwise NULL.
  */
 const BSL_Variant_t *BSL_SecOper_FindResult(const BSL_SecOper_t *self, int64_t param_id);
@@ -815,12 +812,18 @@ bool BSL_SecOper_IsRoleAcceptor(const BSL_SecOper_t *self);
  */
 bool BSL_SecOper_IsBIB(const BSL_SecOper_t *self);
 
+/** Return true if this security operation is BCB
+ * @param[in] self This security operation
+ * @return boolean
+ */
+bool BSL_SecOper_IsBCB(const BSL_SecOper_t *self);
+
 /**
  * Retrieve the policy action of a security operation
  * @param[in] self The security operation
- * @return the policy action
+ * @return the policy provider data (to be renamed in future releases)
  */
-BSL_PolicyAction_e BSL_SecOper_GetPolicyAction(const BSL_SecOper_t *self);
+int BSL_SecOper_GetPolicyAction(const BSL_SecOper_t *self);
 
 /**
  * Retrieve the conclusion state of a security operation
@@ -857,10 +860,9 @@ typedef struct BSL_AbsSecBlock_s BSL_AbsSecBlock_t;
 /// @return size of the struct
 size_t BSL_AbsSecBlock_Sizeof(void);
 
-/** Populate a pre-allocated Abstract Security Block
+/** Initialize an Abstract Security Block struct.
  *
  * @param[in,out] self This ASB
- * @param[in] sec_context_id Security Context ID
  */
 void BSL_AbsSecBlock_Init(BSL_AbsSecBlock_t *self);
 
@@ -985,6 +987,10 @@ size_t BSL_SecurityAction_CountErrors(const BSL_SecurityAction_t *self);
  */
 uint64_t BSL_SecurityAction_GetPPID(const BSL_SecurityAction_t *self);
 
+/** @brief Returns true if security action is validated by sec ctx
+ */
+bool BSL_SecurityAction_Validated(const BSL_SecurityAction_t *self);
+
 /// @brief Returns size of the struct, helpful for dynamic allocation.
 /// @return Size of the struct
 size_t BSL_SecurityActionSet_Sizeof(void);
@@ -1000,6 +1006,20 @@ void BSL_SecurityActionSet_Init(BSL_SecurityActionSet_t *self);
  * @param[in,out] self This action set.
  */
 void BSL_SecurityActionSet_Deinit(BSL_SecurityActionSet_t *self);
+
+/** Set a specific immediate action to take after querying the policy.
+ * This allows a policy provider to determine that a bundle is invalid and
+ * delete it without attempting any security operations.
+ * @warning It is the obligation of a policy provider to set this or some
+ * security operations, but probably not both.
+ *
+ * @param[in] self The action set to modify.
+ * @param immediate The immediate action to take.
+ * This must be one of ::BSL_POLICYACTION_NOTHING (the default) or ::BSL_POLICYACTION_DROP_BUNDLE.
+ * @param reason When the action is to delete a bundle, provide a deletion reason.
+ */
+void BSL_SecurityActionSet_SetImmediate(BSL_SecurityActionSet_t *self, BSL_PolicyAction_e immediate,
+                                        BSL_ReasonCode_t reason);
 
 /** @brief Append a security operation to the security action set
  *
@@ -1041,13 +1061,6 @@ size_t BSL_SecurityActionSet_CountActions(const BSL_SecurityActionSet_t *self);
  */
 const BSL_SecurityAction_t *BSL_SecurityActionSet_GetActionAtIndex(const BSL_SecurityActionSet_t *self, size_t index);
 
-/** @brief Returns count of failures after processing this action set
- *
- * @param[in] self Pointer to this security action set.
- * @return Count of errors.
- */
-size_t BSL_SecurityActionSet_CountErrors(const BSL_SecurityActionSet_t *self);
-
 /** Queries the policy provider for any security operations to take on the bundle.
  *
  * @note The caller is obligated to allocate space for the policy_action_set output.
@@ -1074,31 +1087,54 @@ int BSL_PolicyRegistry_InspectActions(const BSL_LibCtx_t *bsl, BSL_SecurityActio
  * @param[in] policy_actions A policy action set, which may contain error codes and other info. @preallocated
  * Caller-allocated, zeroed space for action set
  * @param[in,out] bundle Bundle seeking security operations
- * @param[in] location Where in the BPA lifecycle this query arises from
  * @return 0 if success
  */
 int BSL_PolicyRegistry_FinalizeActions(const BSL_LibCtx_t *bsl, const BSL_SecurityActionSet_t *policy_actions,
                                        BSL_BundleRef_t *bundle);
 
-/// @brief Callback interface to query policy provider to populate the action set
+/** @brief Callback interface to query policy provider to populate the action set.
+ *
+ * @param[in] user_data The pointer registered by BSL_PolicyDesc_s::user_data.
+ * @param[in,out] output_action_set The action set already initialized to store the query result.
+ * @param[in] bundle The bundle to inspect.
+ * @param location The interaction point of this query.
+ * @return BSL_SUCCESS if successful.
+ */
 typedef int (*BSL_PolicyInspect_f)(void *user_data, BSL_SecurityActionSet_t *output_action_set,
                                    const BSL_BundleRef_t *bundle, BSL_PolicyLocation_e location);
 
-/// @brief Callback interface to finalize policy provider over the action set. Finalize should ignore actions from
-/// different policy providers
+/** @brief Callback interface to finalize policy provider over the action set.
+ * Finalize should ignore actions from different policy providers.
+ *
+ * @param[in] user_data The pointer registered by BSL_PolicyDesc_s::user_data.
+ * @param[in,out] output_action_set The action set which was executed with outcomes in each
+ * contained operation.
+ * @return BSL_SUCCESS if successful.
+ */
 typedef int (*BSL_PolicyFinalize_f)(void *user_data, const BSL_SecurityActionSet_t *output_action_set,
                                     BSL_BundleRef_t *bundle);
 
-/// @brief Callback interface for policy provider to shut down and release any resources
+/** @brief Callback interface for policy provider to shut down and release any resources
+ *
+ * @param[in] user_data The pointer registered by BSL_PolicyDesc_s::user_data.
+ */
 typedef void (*BSL_PolicyDeinit_f)(void *user_data);
 
 /// @brief Descriptor of opaque data and callbacks for Policy Provider.
 struct BSL_PolicyDesc_s
 {
-    void                *user_data;   ///< Reference to policy provider -specific data
-    BSL_PolicyInspect_f  query_fn;    ///< Function pointer to query policy
-    BSL_PolicyFinalize_f finalize_fn; ///< Function pointer to finalize policy
-    BSL_PolicyDeinit_f   deinit_fn;   ///< Function to deinit the policy provider at termination of BSL context
+    /** Reference to policy provider-specific context data.
+     * This pointer may be NULL.
+     */
+    void *user_data;
+    /// Function pointer to query policy and get actions/operations
+    BSL_PolicyInspect_f query_fn;
+    /// Function pointer to finalize policy after actions/operations
+    BSL_PolicyFinalize_f finalize_fn;
+    /** Function to deinit the policy provider at termination of BSL context.
+     * This pointer may be NULL.
+     */
+    BSL_PolicyDeinit_f deinit_fn;
 };
 
 /** Call the underlying security context to perform the given action set

@@ -92,6 +92,9 @@ enum BSL_AbsSecBlock_Flags_e
  */
 struct BSL_AbsSecBlock_s
 {
+    /// Containing extension block number, or zero if not yet defined
+    uint64_t sec_block_num;
+
     /// @brief Security context id
     int64_t sec_context_id;
 
@@ -120,24 +123,24 @@ BSL_AbsSecBlock_Target_t *BSL_AbsSecBlock_AddTarget(BSL_AbsSecBlock_t *self, uin
  *
  * @param[in,out] self This ASB
  * @param[in] target_block_num Block number of the target to remove
- * @return Negative on error, otherwise count of things removed.
  */
-int BSL_AbsSecBlock_StripResults(BSL_AbsSecBlock_t *self, uint64_t target_block_num);
+void BSL_AbsSecBlock_StripResults(BSL_AbsSecBlock_t *self, uint64_t target_block_num);
 
 /** Encodes this ASB into a CBOR string into the space pre-allocated indicated by the argument.
  * Matches the ::BSL_CBOR_Encode_f signature.
  *
  * @param enc The encoder to write to.
- * @param[in,out] self The initialized ASB to populate.
+ * @param[in,out] obj The initialized ASB to populate.
+ * @return Zero if successful.
  */
 int BSL_AbsSecBlock_Encode(QCBOREncodeContext *enc, const BSL_AbsSecBlock_t *obj);
 
 /** Decodes and populates this ASB from a CBOR string.
  * Matches the ::BSL_CBOR_Decode_f signature.
  *
+ * @param[in] dec The CBOR decoder to read from.
  * @param[in,out] self This allocated, but uninitialized ASB to populate.
- * @param[in] buf A buffer containing a CBOR string representing the ASB
- * @return Negative on error
+ * @return Zero if successful, negative on error
  */
 int BSL_AbsSecBlock_Decode(QCBORDecodeContext *dec, BSL_AbsSecBlock_t *self);
 

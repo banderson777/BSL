@@ -14,7 +14,7 @@
           "svc": "bcb",
           "sc_id": 3,
           "sc_parms": {
-            "key_id": "ExampleA.5",
+            "key_name": "ExampleA.5",
             "target_alg": 3,
             "aad_scope": {
               "0": 1,
@@ -25,5 +25,8 @@
         "policy_action_on_fail": "delete_bundle"
       }
     }
-  ]
+  ],
+  "policy_action_no_rules": {
+    "appin": "delete_bundle"
+  }
 }

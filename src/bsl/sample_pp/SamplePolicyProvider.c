@@ -31,11 +31,19 @@
 #include "bsl/dynamic/MLibConfig.h"
 
 #include <m-array.h>
+#include <m-dict.h>
+#include <m-shared-ptr.h>
 
+#include <pthread.h>
 #include <stddef.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/types.h>
+
+void BSLP_Deinit(void *user_data)
+{
+    (void)user_data;
+}
 
 /** @struct BSLP_SecOperPtrList_t
  * Defines a basic list of ::BSL_SecOper_s pointers.
@@ -44,6 +52,47 @@
 // NOLINTBEGIN
 // GCOV_EXCL_START
 M_ARRAY_DEF(BSLP_SecOperPtrList, BSL_SecOper_t *, M_PTR_OPLIST)
+// GCOV_EXCL_STOP
+// NOLINTEND
+/// @endcond
+
+/// @brief Policy rule and its associated predicate
+typedef struct
+{
+    BSLP_PolicyRule_t      rule;
+    BSLP_PolicyPredicate_t predicate;
+} BSLP_PolicyEntry_t;
+
+static void BSLP_PolicyEntry_Init(BSLP_PolicyEntry_t *self)
+{
+    BSLP_PolicyRule_Init(&self->rule);
+    BSLP_PolicyPredicate_Init(&self->predicate);
+}
+
+static void BSLP_PolicyEntry_Deinit(BSLP_PolicyEntry_t *self)
+{
+    BSLP_PolicyRule_Deinit(&self->rule);
+    BSLP_PolicyPredicate_Deinit(&self->predicate);
+}
+
+#define M_OPL_BSLP_PolicyEntry_t() \
+    (INIT(API_2(BSLP_PolicyEntry_Init)), INIT_SET(0), SET(0), CLEAR(API_2(BSLP_PolicyEntry_Deinit)))
+
+/// @cond Doxygen_Suppress
+// NOLINTBEGIN
+// GCOV_EXCL_START
+M_SHARED_WEAK_PTR_DEF(BSLP_PolicyEntryPtr, BSLP_PolicyEntry_t, M_OPL_BSLP_PolicyEntry_t())
+#define M_OPL_BSLP_PolicyEntryPtr_t() M_SHARED_PTR_OPLIST(BSLP_PolicyEntryPtr, M_OPL_BSLP_PolicyEntry_t())
+M_DICT_DEF2(BSLP_PolicyRuleMap, int64_t, M_BASIC_OPLIST, BSLP_PolicyEntryPtr_t *, M_OPL_BSLP_PolicyEntryPtr_t())
+// GCOV_EXCL_STOP
+// NOLINTEND
+/// @endcond
+
+/// @cond Doxygen_Suppress
+// NOLINTBEGIN
+// GCOV_EXCL_START
+M_DICT_DEF2(BSLP_PolicyNoRuleActionMap, BSL_PolicyLocation_e, M_BASIC_OPLIST, BSL_PolicyAction_e,
+            M_ENUM_OPLIST(BSL_PolicyAction_e, BSL_POLICYACTION_UNDEFINED))
 // GCOV_EXCL_STOP
 // NOLINTEND
 /// @endcond
@@ -68,14 +117,15 @@ static bool BSLP_PolicyRule_IsConsistent(const BSLP_PolicyRule_t *self)
     return true;
 }
 
-static uint64_t BSLP_PolicyProvider_HandleFailures(BSL_BundleRef_t *bundle, const BSL_SecOper_t *sec_oper)
+static int BSLP_PolicyProvider_HandleFailures(BSL_BundleRef_t *bundle, const BSL_SecOper_t *sec_oper)
 {
     CHK_ARG_NONNULL(bundle);
     CHK_ARG_NONNULL(sec_oper);
 
-    uint64_t           error_ret          = BSL_SUCCESS;
+    int error_ret = BSL_SUCCESS;
+
     uint64_t           block_num          = BSL_SecOper_GetTargetBlockNum(sec_oper);
-    BSL_PolicyAction_e fail_policy_action = BSL_SecOper_GetPolicyAction(sec_oper);
+    BSL_PolicyAction_e fail_policy_action = (BSL_PolicyAction_e)BSL_SecOper_GetPolicyAction(sec_oper);
 
     // Handle failure with specify rule policy code
     switch (fail_policy_action)
@@ -158,9 +208,39 @@ static uint64_t get_target_block_id(const BSL_BundleRef_t *bundle, uint64_t targ
     return target_block_num;
 }
 
-/**
- * Note that criticality is HIGH
- */
+struct BSLP_PolicyProvider_s
+{
+    /// Policy rules and predicates keyed by rule ID
+    BSLP_PolicyRuleMap_t rules;
+    /// Action when no rules match at an interaction point
+    BSLP_PolicyNoRuleActionMap_t norule_action;
+    /// ID of policy provider
+    uint64_t pp_id;
+    /// Mutex for all other shared data in this struct
+    pthread_rwlock_t mutex;
+};
+
+static bool BSLP_SecOperHasConflict(const BSL_SecOper_t *sec_oper, const BSLP_SecOperPtrList_t secops)
+{
+    if (!BSL_SecOper_IsBIB(sec_oper) || BSL_SecOper_IsRoleSource(sec_oper))
+    {
+        return false;
+    }
+
+    const uint64_t target_block_num = BSL_SecOper_GetTargetBlockNum(sec_oper);
+    for (size_t i = 0; i < BSLP_SecOperPtrList_size(secops); i++)
+    {
+        const BSL_SecOper_t *comp = *BSLP_SecOperPtrList_cget(secops, i);
+        if (BSL_SecOper_IsBCB(comp) && BSL_SecOper_IsRoleVerifier(comp)
+            && (BSL_SecOper_GetTargetBlockNum(comp) == target_block_num))
+        {
+            return true;
+        }
+    }
+
+    return false;
+}
+
 int BSLP_QueryPolicy(void *user_data, BSL_SecurityActionSet_t *output_action_set, const BSL_BundleRef_t *bundle,
                      BSL_PolicyLocation_e location)
 {
@@ -178,24 +258,25 @@ int BSLP_QueryPolicy(void *user_data, BSL_SecurityActionSet_t *output_action_set
     BSL_SecurityAction_t *action = BSL_calloc(1, BSL_SecurityAction_Sizeof());
     BSL_SecurityAction_Init(action);
 
+    // count of matched rules, regardless of action list size
+    size_t matched = 0;
+
     BSLP_SecOperPtrList_t secops;
     BSLP_SecOperPtrList_init(secops);
 
-    pthread_mutex_lock(&self->mutex);
-    BSLP_PolicyRuleList_it_t      rule_it;
-    BSLP_PolicyPredicateList_it_t pred_it;
-    for (BSLP_PolicyRuleList_it(rule_it, self->rules), BSLP_PolicyPredicateList_it(pred_it, self->predicates);
-         !BSLP_PolicyRuleList_end_p(rule_it) && !BSLP_PolicyPredicateList_end_p(pred_it);
-         BSLP_PolicyRuleList_next(rule_it), BSLP_PolicyPredicateList_next(pred_it))
+    pthread_rwlock_rdlock(&self->mutex);
+    BSLP_PolicyRuleMap_it_t rule_it;
+    for (BSLP_PolicyRuleMap_it(rule_it, self->rules); !BSLP_PolicyRuleMap_end_p(rule_it);
+         BSLP_PolicyRuleMap_next(rule_it))
     {
-        const BSLP_PolicyRule_t      *rule      = BSLP_PolicyRulePtr_cref(*BSLP_PolicyRuleList_cref(rule_it));
-        const BSLP_PolicyPredicate_t *predicate = BSLP_PolicyPredicatePtr_cref(*BSLP_PolicyPredicateList_cref(pred_it));
+        const BSLP_PolicyEntry_t     *entry     = BSLP_PolicyEntryPtr_cref(BSLP_PolicyRuleMap_cref(rule_it)->value);
+        const BSLP_PolicyRule_t      *rule      = &entry->rule;
+        const BSLP_PolicyPredicate_t *predicate = &entry->predicate;
         if (!BSLP_PolicyRule_IsConsistent(rule))
         {
             BSL_LOG_ERR("Rule `%s` is not consistent", m_string_get_cstr(rule->description));
             continue;
         }
-        BSL_LOG_DEBUG("Evaluating against rule `%s`", m_string_get_cstr(rule->description));
 
         if (!BSLP_PolicyPredicate_IsMatch(predicate, location, primary_block.field_src_node_id,
                                           primary_block.field_dest_eid))
@@ -203,6 +284,7 @@ int BSLP_QueryPolicy(void *user_data, BSL_SecurityActionSet_t *output_action_set
             BSL_LOG_DEBUG("Rule `%s` not a match", m_string_get_cstr(rule->description));
             continue;
         }
+        BSL_LOG_DEBUG("Rule `%s` IS a match", m_string_get_cstr(rule->description));
 
         uint64_t target_block_num = get_target_block_id(bundle, rule->target_block_type);
         if ((target_block_num == 0) && (rule->target_block_type != BSL_BLOCK_TYPE_PRIMARY))
@@ -210,6 +292,9 @@ int BSLP_QueryPolicy(void *user_data, BSL_SecurityActionSet_t *output_action_set
             BSL_LOG_WARNING("Cannot find target block type = %" PRIu64, rule->target_block_type);
             continue;
         }
+
+        // above are conditions, below are actions
+        ++matched;
 
         BSL_SecOper_t *sec_oper = BSL_calloc(1, BSL_SecOper_Sizeof());
         BSL_SecOper_Init(sec_oper);
@@ -288,11 +373,48 @@ int BSLP_QueryPolicy(void *user_data, BSL_SecurityActionSet_t *output_action_set
         }
         BSL_LOG_INFO("Created sec operation for rule `%s`", m_string_get_cstr(rule->description));
     }
-    pthread_mutex_unlock(&self->mutex);
+
+    if (matched == 0)
+    {
+        const BSL_PolicyAction_e *found = BSLP_PolicyNoRuleActionMap_cget(self->norule_action, location);
+        if (found && (*found == BSL_POLICYACTION_DROP_BUNDLE))
+        {
+            BSL_SecurityActionSet_SetImmediate(output_action_set, *found, BSL_REASONCODE_MISSING_SECOP);
+        }
+        else
+        {
+            BSL_LOG_DEBUG("No rules matched, doing nothing");
+        }
+    }
+    pthread_rwlock_unlock(&self->mutex);
 
     BSL_PrimaryBlock_deinit(&primary_block);
 
-    // TODO replace a lot of copying with moving
+    size_t conflict_count = 0;
+    for (size_t i = 0; i < BSLP_SecOperPtrList_size(secops); i++)
+    {
+        BSL_SecOper_t *secop = *BSLP_SecOperPtrList_get(secops, i);
+        if (BSLP_SecOperHasConflict(secop, secops))
+        {
+            BSL_LOG_ERR("Invalid action: conflicting BIB and BCB operations target block %" PRIu64,
+                        BSL_SecOper_GetTargetBlockNum(secop));
+            conflict_count++;
+        }
+    }
+    if (conflict_count > 0)
+    {
+        for (size_t i = 0; i < BSLP_SecOperPtrList_size(secops); i++)
+        {
+            BSL_SecOper_t *discarded_secop = *BSLP_SecOperPtrList_get(secops, i);
+            BSL_SecOper_Deinit(discarded_secop);
+            BSL_free(discarded_secop);
+        }
+        BSLP_SecOperPtrList_clear(secops);
+        BSL_SecurityAction_Deinit(action);
+        BSL_free(action);
+        return BSL_ERR_POLICY_QUERY;
+    }
+
     for (size_t i = 0; i < BSLP_SecOperPtrList_size(secops); i++)
     {
         BSL_SecOper_t **secop = BSLP_SecOperPtrList_get(secops, i);
@@ -306,7 +428,7 @@ int BSLP_QueryPolicy(void *user_data, BSL_SecurityActionSet_t *output_action_set
     BSL_free(action);
 
     CHK_POSTCONDITION(BSL_SecurityActionSet_IsConsistent(output_action_set));
-    return (int)BSL_SecurityActionSet_CountErrors(output_action_set);
+    return BSL_SUCCESS;
 }
 
 int BSLP_FinalizePolicy(void *user_data _U_, const BSL_SecurityActionSet_t *output_action_set, BSL_BundleRef_t *bundle)
@@ -318,9 +440,9 @@ int BSLP_FinalizePolicy(void *user_data _U_, const BSL_SecurityActionSet_t *outp
     {
         const BSL_SecurityAction_t *action = BSL_SecurityActionSet_GetActionAtIndex(output_action_set, i);
 
-        pthread_mutex_lock(&self->mutex);
+        pthread_rwlock_rdlock(&self->mutex);
         uint64_t pp_id = self->pp_id;
-        pthread_mutex_unlock(&self->mutex);
+        pthread_rwlock_unlock(&self->mutex);
 
         if (BSL_SecurityAction_GetPPID(action) != pp_id)
         {
@@ -367,55 +489,155 @@ int BSLP_FinalizePolicy(void *user_data _U_, const BSL_SecurityActionSet_t *outp
     return error_ret;
 }
 
-void BSLP_Deinit(void *user_data)
+BSLP_PolicyProvider_t *BSLP_PolicyProvider_New(uint64_t pp_id)
 {
-    (void)user_data;
-}
+    ASSERT_ARG_EXPR(pp_id > 0);
 
-BSLP_PolicyProvider_t *BSLP_PolicyProvider_Init(uint64_t pp_id)
-{
     BSLP_PolicyProvider_t *pp = BSL_malloc(sizeof(BSLP_PolicyProvider_t));
     ASSERT_ARG_NONNULL(pp);
 
-    ASSERT_ARG_EXPR(pp_id > 0);
     pp->pp_id = pp_id;
-
-    BSLP_PolicyRuleList_init(pp->rules);
-    BSLP_PolicyPredicateList_init(pp->predicates);
-    pthread_mutex_init(&pp->mutex, NULL);
+    BSLP_PolicyRuleMap_init(pp->rules);
+    BSLP_PolicyNoRuleActionMap_init(pp->norule_action);
+    pthread_rwlock_init(&pp->mutex, NULL);
 
     return pp;
 }
 
 int BSLP_PolicyProvider_AddRule(BSLP_PolicyProvider_t *self, BSLP_PolicyRule_t *rule, BSLP_PolicyPredicate_t *predicate)
 {
+    ASSERT_ARG_NONNULL(self);
     if (!BSLP_PolicyRule_IsConsistent(rule) || !BSLP_PolicyPredicate_IsConsistent(predicate))
     {
         return BSL_ERR_ARG_INVALID;
     }
 
-    BSLP_PolicyRulePtr_t *rule_ptr = BSLP_PolicyRulePtr_new();
-    BSLP_PolicyRule_Move(BSLP_PolicyRulePtr_ref(rule_ptr), rule);
+    pthread_rwlock_wrlock(&self->mutex);
+    if (BSLP_PolicyRuleMap_get(self->rules, rule->rule_id) != NULL)
+    {
+        pthread_rwlock_unlock(&self->mutex);
+        return BSL_ERR_POLICY_CONFIG;
+    }
 
-    BSLP_PolicyPredicatePtr_t *pred_ptr = BSLP_PolicyPredicatePtr_new();
-    BSLP_PolicyPredicate_Move(BSLP_PolicyPredicatePtr_ref(pred_ptr), predicate);
-
-    pthread_mutex_lock(&self->mutex);
-    BSLP_PolicyRuleList_push_move(self->rules, &rule_ptr);
-    BSLP_PolicyPredicateList_push_move(self->predicates, &pred_ptr);
-    pthread_mutex_unlock(&self->mutex);
+    BSLP_PolicyEntryPtr_t *entry_ptr = BSLP_PolicyEntryPtr_new();
+    BSLP_PolicyEntry_t    *entry     = BSLP_PolicyEntryPtr_ref(entry_ptr);
+    BSLP_PolicyRule_Move(&entry->rule, rule);
+    BSLP_PolicyPredicate_Move(&entry->predicate, predicate);
+    BSLP_PolicyRuleMap_set_at(self->rules, entry->rule.rule_id, entry_ptr);
+    BSLP_PolicyEntryPtr_release(entry_ptr);
+    pthread_rwlock_unlock(&self->mutex);
 
     return BSL_SUCCESS;
 }
 
+size_t BSLP_PolicyProvider_RuleCount(BSLP_PolicyProvider_t *self)
+{
+    ASSERT_ARG_NONNULL(self);
+
+    pthread_rwlock_rdlock(&self->mutex);
+    size_t count = BSLP_PolicyRuleMap_size(self->rules);
+    pthread_rwlock_unlock(&self->mutex);
+
+    return count;
+}
+
+const BSLP_PolicyRule_t *BSLP_PolicyProvider_GetRuleById(BSLP_PolicyProvider_t *self, int64_t rule_id)
+{
+    ASSERT_ARG_NONNULL(self);
+
+    pthread_rwlock_rdlock(&self->mutex);
+    BSLP_PolicyEntryPtr_t *const *entry_ptr = BSLP_PolicyRuleMap_cget(self->rules, rule_id);
+    const BSLP_PolicyEntry_t     *entry     = entry_ptr ? BSLP_PolicyEntryPtr_cref(*entry_ptr) : NULL;
+    const BSLP_PolicyRule_t      *result    = entry ? &entry->rule : NULL;
+    pthread_rwlock_unlock(&self->mutex);
+
+    return result;
+}
+
+int BSLP_PolicyProvider_RemoveRuleById(BSLP_PolicyProvider_t *self, int64_t rule_id)
+{
+    ASSERT_ARG_NONNULL(self);
+
+    pthread_rwlock_wrlock(&self->mutex);
+    bool removed = BSLP_PolicyRuleMap_erase(self->rules, rule_id);
+    pthread_rwlock_unlock(&self->mutex);
+    return removed ? BSL_SUCCESS : BSL_ERR_POLICY_CONFIG;
+}
+
+void BSLP_PolicyProvider_ClearRules(BSLP_PolicyProvider_t *self)
+{
+    ASSERT_ARG_NONNULL(self);
+
+    pthread_rwlock_wrlock(&self->mutex);
+    BSLP_PolicyRuleMap_reset(self->rules);
+    pthread_rwlock_unlock(&self->mutex);
+}
+
+int BSLP_PolicyProvider_ReplaceRuleById(BSLP_PolicyProvider_t *self, int64_t rule_id, BSLP_PolicyRule_t *rule,
+                                        BSLP_PolicyPredicate_t *predicate)
+{
+    ASSERT_ARG_NONNULL(self);
+
+    // GCOV_EXCL_START
+    if (!BSLP_PolicyRule_IsConsistent(rule) || (rule->rule_id != rule_id)
+        || (NULL != predicate && !BSLP_PolicyPredicate_IsConsistent(predicate)))
+    {
+        return BSL_ERR_ARG_INVALID;
+    }
+    // GCOV_EXCL_STOP
+
+    pthread_rwlock_wrlock(&self->mutex);
+    BSLP_PolicyEntryPtr_t **entry_ptr = BSLP_PolicyRuleMap_get(self->rules, rule_id);
+    if (entry_ptr)
+    {
+        BSLP_PolicyEntry_t *entry = BSLP_PolicyEntryPtr_ref(*entry_ptr);
+        BSLP_PolicyRule_Move(&entry->rule, rule);
+        if (NULL != predicate)
+        {
+            BSLP_PolicyPredicate_Move(&entry->predicate, predicate);
+        }
+        pthread_rwlock_unlock(&self->mutex);
+        return BSL_SUCCESS;
+    }
+
+    pthread_rwlock_unlock(&self->mutex);
+    return BSL_ERR_POLICY_CONFIG;
+}
+
+void BSLP_PolicyProvider_SetNoRuleAction(BSLP_PolicyProvider_t *self, BSL_PolicyLocation_e loc,
+                                         BSL_PolicyAction_e action)
+{
+    ASSERT_ARG_NONNULL(self);
+    pthread_rwlock_wrlock(&self->mutex);
+
+    switch (action)
+    {
+        case BSL_POLICYACTION_NOTHING:
+            BSLP_PolicyNoRuleActionMap_erase(self->norule_action, loc);
+            break;
+        case BSL_POLICYACTION_DROP_BUNDLE:
+            BSLP_PolicyNoRuleActionMap_set_at(self->norule_action, loc, action);
+            break;
+        case BSL_POLICYACTION_UNDEFINED:
+        case BSL_POLICYACTION_DROP_BLOCK:
+        default:
+            BSL_LOG_ERR("Invalid action %d", action);
+            break;
+    }
+
+    pthread_rwlock_unlock(&self->mutex);
+}
+
 void BSLP_PolicyProvider_Destroy(BSLP_PolicyProvider_t *self)
 {
-    pthread_mutex_lock(&self->mutex);
-    BSLP_PolicyRuleList_clear(self->rules);
-    BSLP_PolicyPredicateList_clear(self->predicates);
-    pthread_mutex_unlock(&self->mutex);
+    ASSERT_ARG_NONNULL(self);
 
-    pthread_mutex_destroy(&self->mutex);
+    pthread_rwlock_wrlock(&self->mutex);
+    BSLP_PolicyRuleMap_clear(self->rules);
+    BSLP_PolicyNoRuleActionMap_clear(self->norule_action);
+    pthread_rwlock_unlock(&self->mutex);
+
+    pthread_rwlock_destroy(&self->mutex);
     BSL_free(self);
 }
 
@@ -486,13 +708,17 @@ bool BSLP_PolicyPredicate_IsMatch(const BSLP_PolicyPredicate_t *self, BSL_Policy
     return is_location_match && is_src_pattern_match && is_dst_pattern_match;
 }
 
-int BSLP_PolicyRule_InitFrom(BSLP_PolicyRule_t *self, const char *desc, int64_t context_id, BSL_SecRole_e role,
-                             BSL_SecBlockType_e sec_block_type, uint64_t target_block_type,
+int BSLP_PolicyRule_InitFrom(BSLP_PolicyRule_t *self, int64_t rule_id, const char *desc, int64_t context_id,
+                             BSL_SecRole_e role, BSL_SecBlockType_e sec_block_type, uint64_t target_block_type,
                              BSL_PolicyAction_e failure_action_code)
 {
     BSLP_PolicyRule_Init(self);
-    m_string_set_cstr(self->description, desc);
 
+    self->rule_id = rule_id;
+    if (desc)
+    {
+        m_string_set_cstr(self->description, desc);
+    }
     self->sec_block_type      = sec_block_type;
     self->target_block_type   = target_block_type;
     self->context_id          = context_id;
@@ -504,6 +730,18 @@ int BSLP_PolicyRule_InitFrom(BSLP_PolicyRule_t *self, const char *desc, int64_t 
         return BSL_ERR_PROPERTY_CHECK_FAILED;
     }
 
+    return BSL_SUCCESS;
+}
+
+int BSLP_PolicyRule_SetCorrelation(BSLP_PolicyRule_t *self, uint64_t correlation_id)
+{
+    ASSERT_ARG_NONNULL(self);
+    if (correlation_id <= 0)
+    {
+        return BSL_ERR_PROPERTY_CHECK_FAILED;
+    }
+
+    self->correlation_id = correlation_id;
     return BSL_SUCCESS;
 }
 
@@ -558,9 +796,10 @@ int BSLP_PolicyRule_EvaluateAsSecOper(const BSLP_PolicyRule_t *self, const BSLP_
         BSL_PrimaryBlock_t primary_block;
         BSL_PrimaryBlock_Init(&primary_block);
         BSL_BundleCtx_GetBundleMetadata(bundle, &primary_block);
-        CHK_PRECONDITION(BSLP_PolicyPredicate_IsMatch(predicate, location, primary_block.field_src_node_id,
-                                                      primary_block.field_dest_eid));
+        bool ruleMatchesBundle = BSLP_PolicyPredicate_IsMatch(predicate, location, primary_block.field_src_node_id,
+                                                              primary_block.field_dest_eid);
         BSL_PrimaryBlock_deinit(&primary_block);
+        CHK_PRECONDITION(ruleMatchesBundle);
     }
 
     // The rule gives us the target block TYPE, now we have to find the ID of the block with that type.
@@ -573,7 +812,7 @@ int BSLP_PolicyRule_EvaluateAsSecOper(const BSLP_PolicyRule_t *self, const BSLP_
 
     // It's found, so populate the security operation from the rule and bundle.
     BSL_SecOper_Populate(sec_oper, self->context_id, target_block_num, 0, self->sec_block_type, self->role,
-                         self->failure_action_code);
+                         (int)self->failure_action_code, self->correlation_id);
 
     // Next, append all the options from the matched rule.
     BSLB_VariantPtrMap_it_t pit;

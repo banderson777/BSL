@@ -30,6 +30,7 @@
 
 #include "bsl/BPSecLib_Private.h"
 #include "bsl/crypto/CryptoInterface.h"
+#include "bsl/crypto/KeyParam.h"
 #include "bsl/dynamic/CBOR.h"
 #include "bsl/dynamic/MLibConfig.h"
 
@@ -76,7 +77,7 @@ int BSLX_CoseSc_SetAadScope(BSL_Variant_t *option, const BSLX_CoseSc_AadScope_It
 /** Acceptable target algorithms for MAC.
  * @note These must be sorted for @c bsearch() to work.
  */
-static const int64_t cose_bib_cnt_algs[] = {
+static const int64_t cose_mac_cnt_algs[] = {
     BSLX_COSEMSG_ALG_HMAC_SHA_256_256,
     BSLX_COSEMSG_ALG_HMAC_SHA_384_384,
     BSLX_COSEMSG_ALG_HMAC_SHA_512_512,
@@ -84,10 +85,17 @@ static const int64_t cose_bib_cnt_algs[] = {
 /** Acceptable target algorithms for Encrypt.
  * @note These must be sorted for @c bsearch() to work.
  */
-static const int64_t cose_bcb_cnt_algs[] = {
+static const int64_t cose_enc_cnt_algs[] = {
     BSLX_COSEMSG_ALG_AES_GCM_128,
     BSLX_COSEMSG_ALG_AES_GCM_192,
     BSLX_COSEMSG_ALG_AES_GCM_256,
+};
+/** Acceptable target algorithms for Sign.
+ * @note These must be sorted for @c bsearch() to work.
+ */
+static const int64_t cose_sign_cnt_algs[] = {
+    BSLX_COSEMSG_ALG_ESP512,  BSLX_COSEMSG_ALG_ESP384,  BSLX_COSEMSG_ALG_MLDSA87,
+    BSLX_COSEMSG_ALG_MLDSA65, BSLX_COSEMSG_ALG_MLDSA44, BSLX_COSEMSG_ALG_ESP256,
 };
 #if 0
 /// Acceptable recipient algorithms for MAC and Encrypt
@@ -153,6 +161,10 @@ typedef struct
     bool hdr_tgt_alg;
     /// Required content layer algorithm from ::BSLX_CoseMsg_Alg_e
     int64_t tgt_alg;
+    /** The result type to use when #is_source is true.
+     * This is based on the security service #is_bib and target algorithm #tgt_alg.
+     */
+    enum BSLX_CoseSc_Result_e src_msg;
     /// Key length for #tgt_alg
     size_t tgt_keylen;
 
@@ -186,6 +198,8 @@ typedef struct
     BSL_PrimaryBlock_t primary_block;
     /// Parent security block number
     uint64_t sec_blk_num;
+    /// Target block number
+    uint64_t target_block_num;
     /// Metadata for target block
     BSL_CanonicalBlock_t target_block;
     /// True if this is a source or acceptor role and target BTSD is replaced for encryption
@@ -198,12 +212,15 @@ typedef struct
     BSL_Crypto_KeyHandle_t cekhandle;
     /// Optional wrapped content key
     BSL_Data_t wrapped_cek;
+    /// Config for deterministic signing
+    bool sig_nonce_det;
 
     /// MAC processing state, may be NULL
     BSL_AuthCtx_t *mac_ctx;
-
     /// Encrypt processing state, may be NULL
     BSL_Cipher_t *enc_ctx;
+    /// Signature processing state, may be NULL
+    BSL_SigCtx_t *sig_ctx;
 
 } BSLX_CoseSc_t;
 
@@ -225,6 +242,7 @@ static void BSLX_CoseSc_Init(BSLX_CoseSc_t *self)
     BSL_Data_Init(&self->wrapped_cek);
     self->mac_ctx = NULL;
     self->enc_ctx = NULL;
+    self->sig_ctx = NULL;
     BSL_PrimaryBlock_Init(&self->primary_block);
     self->status = BSL_SUCCESS;
 }
@@ -242,6 +260,11 @@ static void BSLX_CoseSc_Deinit(BSLX_CoseSc_t *self)
     {
         BSL_Cipher_Deinit(self->enc_ctx);
         BSL_free(self->enc_ctx);
+    }
+    if (self->sig_ctx)
+    {
+        BSL_SigCtxSign_Deinit(self->sig_ctx);
+        BSL_free(self->sig_ctx);
     }
 
     BSL_PrimaryBlock_deinit(&self->primary_block);
@@ -286,16 +309,20 @@ static void BSLX_CoseSc_Prepare(BSLX_CoseSc_t *self, BSL_BundleRef_t *bundle, BS
 
     self->sec_blk_num = BSL_SecOper_GetSecurityBlockNum(sec_oper);
 
-    res = BSL_BundleCtx_GetBlockMetadata(bundle, BSL_SecOper_GetTargetBlockNum(sec_oper), &self->target_block);
-    // GCOV_EXCL_START
-    if (BSL_SUCCESS != res)
+    self->target_block_num = BSL_SecOper_GetTargetBlockNum(sec_oper);
+    if (self->target_block_num > 0)
     {
-        BSL_LOG_ERR("Failed to get target block data");
-        self->status = res;
-        return;
+        res = BSL_BundleCtx_GetBlockMetadata(bundle, self->target_block_num, &self->target_block);
+        // GCOV_EXCL_START
+        if (BSL_SUCCESS != res)
+        {
+            BSL_LOG_ERR("Failed to get target block data");
+            self->status = res;
+            return;
+        }
+        // GCOV_EXCL_STOP
+        BSL_LOG_DEBUG("operating on target block %" PRIu64, self->target_block.block_num);
     }
-    // GCOV_EXCL_STOP
-    BSL_LOG_DEBUG("operating on target block %" PRIu64, self->target_block.block_num);
 }
 
 static void BSLX_CoseSc_GetOptions(BSLX_CoseSc_t *self, const BSL_SecOper_t *sec_oper)
@@ -307,7 +334,7 @@ static void BSLX_CoseSc_GetOptions(BSLX_CoseSc_t *self, const BSL_SecOper_t *sec
     {
         BSL_Data_t kid_view;
         BSL_Data_Init(&kid_view);
-        if (BSL_SUCCESS != BSL_Variant_GetAsBytestr(opt, &kid_view))
+        if ((BSL_SUCCESS != BSL_Variant_GetAsBytestr(opt, &kid_view)) || (kid_view.len == 0))
         {
             BSL_LOG_ERR("Invalid key ID value");
             self->status = BSL_ERR_SECURITY_CONTEXT_FAILED;
@@ -375,7 +402,7 @@ static void BSLX_CoseSc_GetOptions(BSLX_CoseSc_t *self, const BSL_SecOper_t *sec
     opt = BSL_SecOper_FindOption(sec_oper, BSLX_COSESC_OPTION_IV_BASE);
     if (opt)
     {
-        if (BSL_SUCCESS != BSL_Variant_GetAsBytestr(opt, &self->iv_base))
+        if ((BSL_SUCCESS != BSL_Variant_GetAsBytestr(opt, &self->iv_base)) || (self->iv_base.len == 0))
         {
             BSL_LOG_ERR("Invalid IV base value");
             self->status = BSL_ERR_SECURITY_CONTEXT_FAILED;
@@ -403,7 +430,7 @@ static void BSLX_CoseSc_GetOptions(BSLX_CoseSc_t *self, const BSL_SecOper_t *sec
     opt = BSL_SecOper_FindOption(sec_oper, BSLX_COSESC_OPTION_SALT_LENGTH);
     if (opt)
     {
-        if (BSL_SUCCESS != BSL_Variant_GetAsInt64(opt, &self->salt_length))
+        if ((BSL_SUCCESS != BSL_Variant_GetAsInt64(opt, &self->salt_length)) || (self->salt_length <= 0))
         {
             BSL_LOG_ERR("Invalid salt length value");
             self->status = BSL_ERR_SECURITY_CONTEXT_FAILED;
@@ -417,7 +444,7 @@ static void BSLX_CoseSc_GetOptions(BSLX_CoseSc_t *self, const BSL_SecOper_t *sec
     opt = BSL_SecOper_FindOption(sec_oper, BSLX_COSESC_OPTION_SALT_BASE);
     if (opt)
     {
-        if (BSL_SUCCESS != BSL_Variant_GetAsBytestr(opt, &self->salt_base))
+        if ((BSL_SUCCESS != BSL_Variant_GetAsBytestr(opt, &self->salt_base)) || (self->salt_base.len == 0))
         {
             BSL_LOG_ERR("Invalid salt base value");
             self->status = BSL_ERR_SECURITY_CONTEXT_FAILED;
@@ -442,6 +469,21 @@ static void BSLX_CoseSc_GetOptions(BSLX_CoseSc_t *self, const BSL_SecOper_t *sec
         }
     }
 
+    opt = BSL_SecOper_FindOption(sec_oper, BSLX_COSESC_OPTION_SIGN_DETERMINISTIC);
+    if (opt)
+    {
+        int64_t value;
+        if ((BSL_SUCCESS != BSL_Variant_GetAsInt64(opt, &value)))
+        {
+            BSL_LOG_ERR("Invalid sign deterministic value");
+            self->status = BSL_ERR_SECURITY_CONTEXT_FAILED;
+        }
+        else
+        {
+            self->sig_nonce_det = (value != 0);
+        }
+    }
+
     // validation between options and key / param state
     if (self->is_source && !self->opt_kid)
     {
@@ -461,13 +503,30 @@ static void BSLX_CoseSc_GetOptions(BSLX_CoseSc_t *self, const BSL_SecOper_t *sec
         const uint64_t *found;
         if (self->is_bib)
         {
-            found = bsearch(&self->tgt_alg, cose_bib_cnt_algs, sizeof(cose_bib_cnt_algs) / sizeof(int64_t),
+            found = bsearch(&self->tgt_alg, cose_mac_cnt_algs, sizeof(cose_mac_cnt_algs) / sizeof(int64_t),
                             sizeof(int64_t), &local_cmp_int64);
+            if (found)
+            {
+                self->src_msg = BSLX_COSESC_RESULT_COSE_MAC0;
+            }
+            else
+            {
+                found = bsearch(&self->tgt_alg, cose_sign_cnt_algs, sizeof(cose_sign_cnt_algs) / sizeof(int64_t),
+                                sizeof(int64_t), &local_cmp_int64);
+                if (found)
+                {
+                    self->src_msg = BSLX_COSESC_RESULT_COSE_SIGN1;
+                }
+            }
         }
         else
         {
-            found = bsearch(&self->tgt_alg, cose_bcb_cnt_algs, sizeof(cose_bcb_cnt_algs) / sizeof(int64_t),
+            found = bsearch(&self->tgt_alg, cose_enc_cnt_algs, sizeof(cose_enc_cnt_algs) / sizeof(int64_t),
                             sizeof(int64_t), &local_cmp_int64);
+            if (found)
+            {
+                self->src_msg = BSLX_COSESC_RESULT_COSE_ENCRYPT0;
+            }
         }
         if (!found)
         {
@@ -565,6 +624,7 @@ static size_t BSLX_CoseSc_bstring_AppendRaw(m_bstring_t data, const BSL_Data_t *
  * @param[in] ctx The context to read from.
  * @param[in,out] chunklist The list to append to.
  * @param[in,out] total The total size accumulator to add to.
+ * @return BSL_SUCCESS if successful, but this should not fail
  */
 static int BSLX_CoseSc_ExternalAad_Chunked(const BSLX_CoseSc_t *ctx, BSLX_CoseSc_ChunkList_t chunklist, size_t *total)
 {
@@ -613,7 +673,7 @@ static int BSLX_CoseSc_ExternalAad_Chunked(const BSLX_CoseSc_t *ctx, BSLX_CoseSc
     {
         const BSLX_CoseSc_AadScope_subtype_ct *aads_pair = BSLX_CoseSc_AadScope_cref(aads_it);
 
-        const int64_t blk_num   = *(aads_pair->key_ptr);
+        int64_t       blk_num   = *(aads_pair->key_ptr);
         const int64_t aad_flags = *(aads_pair->value_ptr);
 
         // copy buffer
@@ -627,15 +687,25 @@ static int BSLX_CoseSc_ExternalAad_Chunked(const BSLX_CoseSc_t *ctx, BSLX_CoseSc
             switch (blk_num)
             {
                 case -1:
-                    aad_block = ctx->target_block;
+                    if (ctx->target_block_num == 0)
+                    {
+                        // target is also primary
+                        blk_num = 0;
+                    }
+                    else
+                    {
+                        aad_block = ctx->target_block;
+                    }
                     break;
                 case -2:
                     res = BSL_BundleCtx_GetBlockMetadata(ctx->bundle, ctx->sec_blk_num, &aad_block);
+                    // GCOV_EXCL_START
                     if (BSL_SUCCESS != res)
                     {
                         BSL_LOG_ERR("Failed to get AAD block data");
                         return res;
                     }
+                    // GCOV_EXCL_STOP
                     break;
                 default:
                     BSL_LOG_ERR("Unhandled AAD Scope special key %" PRId64, blk_num);
@@ -664,12 +734,14 @@ static int BSLX_CoseSc_ExternalAad_Chunked(const BSLX_CoseSc_t *ctx, BSLX_CoseSc
             // canonical block
             if (!special_key)
             {
-                res = BSL_BundleCtx_GetBlockMetadata(ctx->bundle, blk_num, &aad_block);
+                res = BSL_BundleCtx_GetBlockMetadata(ctx->bundle, (uint64_t)blk_num, &aad_block);
+                // GCOV_EXCL_START
                 if (BSL_SUCCESS != res)
                 {
                     BSL_LOG_ERR("Failed to get AAD block data");
                     return res;
                 }
+                // GCOV_EXCL_STOP
             }
 
             if (aad_flags & BSLX_COSESC_AADSCOPE_FLAG_METADATA)
@@ -690,18 +762,17 @@ static int BSLX_CoseSc_ExternalAad_Chunked(const BSLX_CoseSc_t *ctx, BSLX_CoseSc
                     *total += BSLX_CoseSc_bstring_AppendHead(*data, CBOR_MAJOR_TYPE_BYTE_STRING, aad_block.btsd_len);
                 }
                 {
-                    BSLX_CoseSc_ChunkItem_t *item = BSLX_CoseSc_ChunkList_push_back_new(chunklist);
-                    BSLX_CoseSc_ChunkItem_move_seq(*item, NULL);
-                    BSL_SeqReader_t **seq = BSLX_CoseSc_ChunkItem_get_seq(*item);
-
-                    *seq = BSL_BundleCtx_ReadBTSD(ctx->bundle, blk_num);
+                    BSL_SeqReader_t *seq = BSL_BundleCtx_ReadBTSD(ctx->bundle, aad_block.block_num);
                     // GCOV_EXCL_START
-                    if (!*seq)
+                    if (!seq)
                     {
                         BSL_LOG_ERR("Failed to construct reader");
                         return BSL_ERR_ENCODING;
                     }
                     // GCOV_EXCL_STOP
+                    BSLX_CoseSc_ChunkItem_t *item = BSLX_CoseSc_ChunkList_push_back_new(chunklist);
+                    BSLX_CoseSc_ChunkItem_move_seq(*item, seq);
+
                     *total += aad_block.btsd_len;
                 }
             }
@@ -747,11 +818,13 @@ static void BSLX_CoseSc_BuildAad(BSLX_CoseSc_t *ctx, BSLX_CoseSc_ChunkList_t chu
     size_t ext_aad_len;
     // compute total size of what would be produced by chunks
     int res = BSLX_CoseSc_ExternalAad_Chunked(ctx, chunklist, &ext_aad_len);
+    // GCOV_EXCL_START
     if (BSL_SUCCESS != res)
     {
         ctx->status = BSL_ERR_SECURITY_CONTEXT_VALIDATION_FAILED;
         // continue processing
     }
+    // GCOV_EXCL_STOP
 
     // after external AAD size is known, inject bstr head above
     BSLX_CoseSc_bstring_AppendHead(*data, CBOR_MAJOR_TYPE_BYTE_STRING, ext_aad_len);
@@ -776,10 +849,12 @@ static void BSLX_CoseSc_Mac_Compute(BSLX_CoseSc_t *ctx, const BSLX_CoseMsg_Heade
         case BSLX_COSEMSG_ALG_HMAC_SHA_512_512:
             bsl_sha_var = BSL_CRYPTO_SHA_512;
             break;
+            // GCOV_EXCL_START
         default:
             BSL_LOG_ERR("Invalid COSE algorithm %" PRId64, ctx->tgt_alg);
             ctx->status = BSL_ERR_SECURITY_CONTEXT_VALIDATION_FAILED;
             return;
+            // GCOV_EXCL_STOP
     }
 
     // Chunks of MAC_Structure
@@ -791,24 +866,33 @@ static void BSLX_CoseSc_Mac_Compute(BSLX_CoseSc_t *ctx, const BSLX_CoseMsg_Heade
         BSLX_CoseSc_bstring_AppendHead(*data, CBOR_MAJOR_TYPE_ARRAY, 4);
     }
     BSLX_CoseSc_BuildAad(ctx, chunklist, headers, context);
-    { // length of payload
-        m_bstring_t *data = BSLX_CoseSc_ChunkList_GetBstring(chunklist);
-        BSLX_CoseSc_bstring_AppendHead(*data, CBOR_MAJOR_TYPE_BYTE_STRING, ctx->target_block.btsd_len);
-    }
-    { // the target BTSD as payload
-        BSLX_CoseSc_ChunkItem_t *item = BSLX_CoseSc_ChunkList_push_back_new(chunklist);
-        BSLX_CoseSc_ChunkItem_move_seq(*item, NULL);
-        BSL_SeqReader_t **seq = BSLX_CoseSc_ChunkItem_get_seq(*item);
-
-        *seq = BSL_BundleCtx_ReadBTSD(ctx->bundle, ctx->target_block.block_num);
-        // GCOV_EXCL_START
-        if (!*seq)
-        {
-            BSL_LOG_ERR("Failed to construct reader");
-            ctx->status = BSL_ERR_SECURITY_CONTEXT_VALIDATION_FAILED;
-            return;
+    if (ctx->target_block.block_num > 0)
+    {
+        { // length of payload
+            m_bstring_t *data = BSLX_CoseSc_ChunkList_GetBstring(chunklist);
+            BSLX_CoseSc_bstring_AppendHead(*data, CBOR_MAJOR_TYPE_BYTE_STRING, ctx->target_block.btsd_len);
         }
-        // GCOV_EXCL_STOP
+        { // the target BTSD as payload
+            BSL_SeqReader_t *seq = BSL_BundleCtx_ReadBTSD(ctx->bundle, ctx->target_block.block_num);
+            // GCOV_EXCL_START
+            if (!seq)
+            {
+                BSL_LOG_ERR("Failed to construct reader");
+                ctx->status = BSL_ERR_SECURITY_CONTEXT_VALIDATION_FAILED;
+                return;
+            }
+            // GCOV_EXCL_STOP
+
+            BSLX_CoseSc_ChunkItem_t *item = BSLX_CoseSc_ChunkList_push_back_new(chunklist);
+            BSLX_CoseSc_ChunkItem_move_seq(*item, seq);
+        }
+    }
+    else
+    {
+        // the payload content is encoded primary block
+        m_bstring_t *data = BSLX_CoseSc_ChunkList_GetBstring(chunklist);
+        BSLX_CoseSc_bstring_AppendHead(*data, CBOR_MAJOR_TYPE_BYTE_STRING, ctx->primary_block.encoded->len);
+        m_bstring_push_back_bytes(*data, ctx->primary_block.encoded->len, ctx->primary_block.encoded->ptr);
     }
 
     if (BSL_SUCCESS == ctx->status)
@@ -967,7 +1051,7 @@ static void BSLX_CoseSc_GetAndValidateTarget(BSLX_CoseSc_t *self, const BSLX_Cos
             self->tgt_keylen = 64;
             break;
         default:
-            BSL_LOG_CRIT("Unhandled content alg %" PRId64, self->tgt_alg);
+            // content layer is not symmetric
             self->tgt_keylen = 0;
             break;
     }
@@ -1069,7 +1153,7 @@ static void BSLX_CoseSc_GetAndValidateKey(BSLX_CoseSc_t *self, const BSLX_CoseMs
     }
 
     // Key itself must agree with chosen alg
-    const BSL_Variant_t *param = BSL_Crypto_GetKeyParameter(self->keyhandle, BSLX_COSEMSG_KEY_PARAM_ALG);
+    const BSL_Variant_t *param = BSL_Crypto_GetKeyParameter(self->keyhandle, BSL_CRYPTO_KEYPARAM_ALG);
     if (param)
     {
         int64_t key_alg_int;
@@ -1089,7 +1173,7 @@ static void BSLX_CoseSc_GetAndValidateKey(BSLX_CoseSc_t *self, const BSLX_CoseMs
             }
             else
             {
-                BSL_LOG_DEBUG("Using key algorithm %" PRId64 " from key store", hdr_alg_val);
+                BSL_LOG_DEBUG("Using key algorithm %" PRId64 " from key store", key_alg_int);
                 self->key_alg = key_alg_int;
             }
         }
@@ -1148,8 +1232,27 @@ static void BSLX_CoseSc_GetAndValidateAddlHeaders(BSLX_CoseSc_t *self)
     }
 }
 
+/** Common logic for AAD Scope at the source.
+ */
+static void BSLX_CoseSc_SourceAadScope(BSLX_CoseSc_t *ctx)
+{
+    if (ctx->opt_aad_scope)
+    {
+        return; // leave in place
+    }
+
+    // default scope when absent
+    BSLX_CoseSc_AadScope_reset(ctx->aad_scope);
+    BSLX_CoseSc_AadScope_set_at(ctx->aad_scope, 0, 0x1);
+    BSLX_CoseSc_AadScope_set_at(ctx->aad_scope, -1, 0x1);
+    BSLX_CoseSc_AadScope_set_at(ctx->aad_scope, -2, 0x1);
+}
+
 static void BSLX_CoseSc_GetAndValidateAadScope(BSLX_CoseSc_t *self)
 {
+    BSLX_CoseSc_AadScope_t msg_scope;
+    BSLX_CoseSc_AadScope_init(msg_scope);
+
     const BSL_Variant_t *param = BSL_SecOper_FindParam(self->sec_oper, BSLX_COSESC_PARAM_AAD_SCOPE);
     if (param)
     {
@@ -1161,29 +1264,39 @@ static void BSLX_CoseSc_GetAndValidateAadScope(BSLX_CoseSc_t *self)
         }
         else
         {
-            BSLX_CoseSc_AadScope_t msg_scope;
-            BSLX_CoseSc_AadScope_init(msg_scope);
             int res = BSL_CBOR_Decode(&enc_data, (BSL_CBOR_Decode_f)&BSLX_CoseSc_AadScope_Decode, &msg_scope);
             if (BSL_SUCCESS != res)
             {
                 BSL_LOG_ERR("Failed to decode AAD Scope parameter");
-                BSLX_CoseSc_AadScope_clear(msg_scope);
                 self->status = BSL_ERR_SECURITY_CONTEXT_FAILED;
             }
-            else
-            {
-                if (self->opt_aad_scope && !BSLX_CoseSc_AadScope_equal_p(self->aad_scope, msg_scope))
-                {
-                    BSL_LOG_ERR("Mismatch of AAD Scope parameter");
-                    BSLX_CoseSc_AadScope_clear(msg_scope);
-                    self->status = BSL_ERR_SECURITY_CONTEXT_FAILED;
-                }
-                else
-                {
-                    BSLX_CoseSc_AadScope_move(self->aad_scope, msg_scope);
-                }
-            }
         }
+    }
+    else
+    {
+        // default scope when absent
+        BSLX_CoseSc_AadScope_set_at(msg_scope, 0, 0x1);
+        BSLX_CoseSc_AadScope_set_at(msg_scope, -1, 0x1);
+        BSLX_CoseSc_AadScope_set_at(msg_scope, -2, 0x1);
+    }
+
+    if (BSL_SUCCESS == self->status)
+    {
+        // compare with policy required scope
+        if (self->opt_aad_scope && !BSLX_CoseSc_AadScope_equal_p(self->aad_scope, msg_scope))
+        {
+            BSL_LOG_ERR("Mismatch of AAD Scope parameter");
+            self->status = BSL_ERR_SECURITY_CONTEXT_FAILED;
+        }
+    }
+
+    if (BSL_SUCCESS == self->status)
+    {
+        BSLX_CoseSc_AadScope_move(self->aad_scope, msg_scope);
+    }
+    else
+    {
+        BSLX_CoseSc_AadScope_clear(msg_scope);
     }
 }
 
@@ -1270,8 +1383,15 @@ static void BSLX_CoseSc_VerifyHeaders(BSLX_CoseSc_t *ctx, BSLX_CoseMsg_Headers_t
     BSLX_CoseSc_GetAndValidateTarget(ctx, headers0);
 }
 
+/** Add an AAD Scope parameter to the operation if provided by an option.
+ */
 static void BSLX_CoseSc_AddAadScope(BSLX_CoseSc_t *ctx)
 {
+    if (!(ctx->opt_aad_scope))
+    {
+        return; // leave default out
+    }
+
     BSL_Data_t aad_scope_enc;
     BSL_Data_Init(&aad_scope_enc);
 
@@ -1302,6 +1422,7 @@ static void BSLX_CoseSc_Mac0_Source(BSLX_CoseSc_t *ctx)
     BSLX_CoseMsg_Mac0_Init(&msg);
 
     BSLX_CoseSc_SourceHeaders(ctx, &msg.headers, NULL);
+    BSLX_CoseSc_SourceAadScope(ctx);
 
     if (BSL_SUCCESS == ctx->status)
     {
@@ -1538,22 +1659,25 @@ static void BSLX_CoseSc_HkdfContentKey(BSLX_CoseSc_t *ctx, BSLX_CoseMsg_Recipien
             bsl_kdf  = BSL_CRYPTO_KDF_HKDF_SHA_512;
             salt_len = 64;
             break;
+            // GCOV_EXCL_START
         default:
             BSL_LOG_ERR("Invalid COSE algorithm %" PRId64, ctx->key_alg);
             ctx->status = BSL_ERR_SECURITY_CONTEXT_VALIDATION_FAILED;
             return;
+            // GCOV_EXCL_STOP
     }
 
     BSL_Data_t salt;
+    BSL_Data_Init(&salt);
     if (ctx->is_source)
     {
         // override algorithm default length
         if (ctx->opt_salt_length)
         {
-            salt_len = ctx->salt_length;
+            // validated as positive during option read
+            salt_len = (size_t)(ctx->salt_length);
         }
 
-        BSL_Data_Init(&salt);
         res = BSLX_CoseSc_GenerateNonce(ctx->keyhandle, &salt, NULL, &ctx->salt_base, ctx->opt_salt_offset,
                                         ctx->salt_offset, salt_len);
         if (BSL_SUCCESS != res)
@@ -1609,10 +1733,16 @@ static void BSLX_CoseSc_HkdfContentKey(BSLX_CoseSc_t *ctx, BSLX_CoseMsg_Recipien
         // GCOV_EXCL_STOP
     }
 
-    if (BSL_SUCCESS != BSL_Crypto_KDF(ctx->keyhandle, bsl_kdf, &salt, &kdf_ctx_enc, ctx->tgt_keylen, &ctx->cekhandle))
+    if (BSL_SUCCESS == ctx->status)
     {
-        BSL_LOG_ERR("Failed to derive content key");
-        ctx->status = BSL_ERR_SECURITY_CONTEXT_CRYPTO_FAILED;
+        res = BSL_Crypto_KDF(ctx->keyhandle, bsl_kdf, &salt, &kdf_ctx_enc, ctx->tgt_keylen, &ctx->cekhandle);
+        // GCOV_EXCL_START
+        if (BSL_SUCCESS != res)
+        {
+            BSL_LOG_ERR("Failed to derive content key");
+            ctx->status = BSL_ERR_SECURITY_CONTEXT_CRYPTO_FAILED;
+        }
+        // GCOV_EXCL_STOP
     }
 
     BSL_Data_Deinit(&kdf_ctx_enc);
@@ -1707,6 +1837,7 @@ static void BSLX_CoseSc_Mac_Source(BSLX_CoseSc_t *ctx)
     BSLX_CoseMsg_Recipient_t *recip = BSLX_CoseMsg_RecipientPtr_ref(*BSLX_CoseMsg_RecipientList_front(msg.recipients));
 
     BSLX_CoseSc_SourceHeaders(ctx, &msg.headers, &recip->headers);
+    BSLX_CoseSc_SourceAadScope(ctx);
 
     if (BSL_SUCCESS == ctx->status)
     {
@@ -1846,10 +1977,12 @@ static void BSLX_CoseSc_Encrypt_Compute(BSLX_CoseSc_t *ctx, const BSLX_CoseMsg_H
         case BSLX_COSEMSG_ALG_AES_GCM_256:
             bsl_aes_var = BSL_CRYPTO_AES_256;
             break;
+            // GCOV_EXCL_START
         default:
             BSL_LOG_ERR("Invalid COSE algorithm %" PRId64, ctx->tgt_alg);
             ctx->status = BSL_ERR_SECURITY_CONTEXT_VALIDATION_FAILED;
             return;
+            // GCOV_EXCL_STOP
     }
 
     // Chunks of Enc_Structure
@@ -1937,19 +2070,32 @@ static void BSLX_CoseSc_Encrypt_Compute(BSLX_CoseSc_t *ctx, const BSLX_CoseMsg_H
     }
     BSLX_CoseSc_ChunkList_clear(chunklist);
 
-    const size_t tag_len = BSL_Cipher_TagLen(ctx->enc_ctx);
-    BSL_LOG_DEBUG("using authentication tag length %zu", tag_len);
-    // ciphertext has tag appended to it
-    size_t read_len, write_len;
-    if (mode == BSL_CRYPTO_ENCRYPT)
+    size_t tag_len   = 0;
+    size_t read_len  = 0;
+    size_t write_len = 0;
+    if (BSL_SUCCESS == ctx->status)
     {
-        read_len  = ctx->target_block.btsd_len;
-        write_len = read_len + tag_len;
-    }
-    else
-    {
-        read_len  = ctx->target_block.btsd_len - tag_len;
-        write_len = read_len;
+        tag_len = BSL_Cipher_TagLen(ctx->enc_ctx);
+        BSL_LOG_DEBUG("using authentication tag length %zu", tag_len);
+        // ciphertext has tag appended to it
+        if (mode == BSL_CRYPTO_ENCRYPT)
+        {
+            read_len  = ctx->target_block.btsd_len;
+            write_len = read_len + tag_len;
+        }
+        else
+        {
+            if (ctx->target_block.btsd_len < tag_len)
+            {
+                BSL_LOG_ERR("Target ciphertext length shorter than auth tag length");
+                ctx->status = BSL_ERR_SECURITY_CONTEXT_FAILED;
+            }
+            else
+            {
+                read_len  = ctx->target_block.btsd_len - tag_len;
+                write_len = read_len;
+            }
+        }
     }
 
     // Process the plaintext
@@ -1994,11 +2140,13 @@ static void BSLX_CoseSc_Encrypt_Compute(BSLX_CoseSc_t *ctx, const BSLX_CoseMsg_H
         // decryption pops off the auth tag
         size_t block_size = tag_len;
         BSL_SeqReader_Get(btsd_read, ctx->enc_ctx->in_buf.ptr, &block_size);
+        // GCOV_EXCL_START
         if (block_size < tag_len)
         {
             BSL_LOG_ERR("Failed reading ciphertext tag");
             ctx->status = BSL_ERR_SECURITY_CONTEXT_CRYPTO_FAILED;
         }
+        // GCOV_EXCL_STOP
         ctx->enc_ctx->in_buf.len = block_size;
 
         res = BSL_Cipher_SetTag(ctx->enc_ctx, &ctx->enc_ctx->in_buf);
@@ -2047,7 +2195,10 @@ static void BSLX_CoseSc_Encrypt_Compute(BSLX_CoseSc_t *ctx, const BSLX_CoseMsg_H
     }
 
     // close write after read
-    BSL_SeqReader_Destroy(btsd_read);
+    if (btsd_read)
+    {
+        BSL_SeqReader_Destroy(btsd_read);
+    }
     if (btsd_write)
     {
         BSL_SeqWriter_Destroy(btsd_write, ctx->status == BSL_SUCCESS);
@@ -2060,13 +2211,14 @@ static void BSLX_CoseSc_GenerateIV(BSLX_CoseSc_t *ctx, BSLX_CoseMsg_Headers_t *h
 {
     BSL_Data_t baseiv_view;
     BSL_Data_Init(&baseiv_view);
-    const BSL_Variant_t *keyparam = BSL_Crypto_GetKeyParameter(ctx->keyhandle, BSLX_COSEMSG_KEY_PARAM_BASEIV);
+    const BSL_Variant_t *keyparam = BSL_Crypto_GetKeyParameter(ctx->keyhandle, BSL_CRYPTO_KEYPARAM_BASEIV);
     if (keyparam)
     {
         if (BSL_SUCCESS != BSL_Variant_GetAsBytestr(keyparam, &baseiv_view))
         {
             BSL_LOG_ERR("Invalid Base IV value");
             ctx->status = BSL_ERR_SECURITY_CONTEXT_CRYPTO_FAILED;
+            return;
         }
         else
         {
@@ -2079,22 +2231,20 @@ static void BSLX_CoseSc_GenerateIV(BSLX_CoseSc_t *ctx, BSLX_CoseMsg_Headers_t *h
         BSL_Data_InitView(&baseiv_view, ctx->iv_base.len, ctx->iv_base.ptr);
     }
 
-    if ((BSL_SUCCESS == ctx->status) && (baseiv_view.len > 0) && (BSLX_COSEMSG_AESGCM_IV_LEN != baseiv_view.len))
+    if ((baseiv_view.len > 0) && (BSLX_COSEMSG_AESGCM_IV_LEN != baseiv_view.len))
     {
         BSL_LOG_ERR("Invalid Base IV length, need %zu got %zu", BSLX_COSEMSG_AESGCM_IV_LEN, baseiv_view.len);
         ctx->status = BSL_ERR_SECURITY_CONTEXT_CRYPTO_FAILED;
+        return;
     }
 
-    if (BSL_SUCCESS == ctx->status)
+    int res = BSLX_CoseSc_GenerateNonce(ctx->keyhandle, &ctx->full_iv, keyparam ? &ctx->partial_iv : NULL, &baseiv_view,
+                                        ctx->opt_iv_offset, ctx->iv_offset, BSLX_COSEMSG_AESGCM_IV_LEN);
+    if (BSL_SUCCESS != res)
     {
-        int res =
-            BSLX_CoseSc_GenerateNonce(ctx->keyhandle, &ctx->full_iv, keyparam ? &ctx->partial_iv : NULL, &baseiv_view,
-                                      ctx->opt_iv_offset, ctx->iv_offset, BSLX_COSEMSG_AESGCM_IV_LEN);
-        if (BSL_SUCCESS != res)
-        {
-            BSL_LOG_ERR("Failed to generate IV");
-            ctx->status = res;
-        }
+        BSL_LOG_ERR("Failed to generate IV");
+        ctx->status = res;
+        return;
     }
 
     // prefer partial when defined
@@ -2131,14 +2281,20 @@ static void BSLX_CoseSc_ExtractIV(BSLX_CoseSc_t *ctx, const BSLX_CoseMsg_Headers
         {
             BSL_LOG_ERR("Invalid IV header");
             ctx->status = BSL_ERR_SECURITY_CONTEXT_CRYPTO_FAILED;
+            return;
         }
         else if (BSLX_COSEMSG_AESGCM_IV_LEN != ctx->full_iv.len)
         {
             BSL_LOG_ERR("Invalid IV length, need %zu got %zu", BSLX_COSEMSG_AESGCM_IV_LEN, ctx->full_iv.len);
             ctx->status = BSL_ERR_SECURITY_CONTEXT_CRYPTO_FAILED;
+            return;
         }
+        // got the full IV here
+        return;
     }
-    else if ((head_iv = BSLX_CoseMsg_Headers_Get(headers, BSLX_COSEMSG_HDR_PARTIALIV, false)))
+
+    head_iv = BSLX_CoseMsg_Headers_Get(headers, BSLX_COSEMSG_HDR_PARTIALIV, false);
+    if (head_iv)
     {
         BSL_Data_Resize(&ctx->full_iv, BSLX_COSEMSG_AESGCM_IV_LEN);
 
@@ -2147,44 +2303,52 @@ static void BSLX_CoseSc_ExtractIV(BSLX_CoseSc_t *ctx, const BSLX_CoseMsg_Headers
         {
             BSL_LOG_ERR("Invalid IV header");
             ctx->status = BSL_ERR_SECURITY_CONTEXT_CRYPTO_FAILED;
+            return;
         }
         else if (partialiv_val.len > ctx->full_iv.len)
         {
             BSL_LOG_ERR("Invalid Partial IV length, no more than %zu got %zu", ctx->full_iv.len, partialiv_val.len);
             ctx->status = BSL_ERR_SECURITY_CONTEXT_CRYPTO_FAILED;
+            return;
         }
 
         BSL_Data_t baseiv_val;
         // need to combine with key Base IV
-        const BSL_Variant_t *keyparam = BSL_Crypto_GetKeyParameter(ctx->keyhandle, BSLX_COSEMSG_KEY_PARAM_BASEIV);
+        const BSL_Variant_t *keyparam = BSL_Crypto_GetKeyParameter(ctx->keyhandle, BSL_CRYPTO_KEYPARAM_BASEIV);
         if (!keyparam)
         {
             BSL_LOG_ERR("Key is missing Base IV");
             ctx->status = BSL_ERR_SECURITY_CONTEXT_CRYPTO_FAILED;
+            return;
         }
         else if (BSL_SUCCESS != BSL_Variant_GetAsBytestr(keyparam, &baseiv_val))
         {
             BSL_LOG_ERR("Invalid Base IV value");
             ctx->status = BSL_ERR_SECURITY_CONTEXT_CRYPTO_FAILED;
+            return;
         }
         else if (ctx->full_iv.len != baseiv_val.len)
         {
             BSL_LOG_ERR("Invalid Base IV length, need %zu got %zu", ctx->full_iv.len, baseiv_val.len);
             ctx->status = BSL_ERR_SECURITY_CONTEXT_CRYPTO_FAILED;
+            return;
         }
-        else
-        {
-            // right-align the partial IV first
-            const size_t pad = ctx->full_iv.len - partialiv_val.len;
-            memset(ctx->full_iv.ptr, 0, pad);
-            memcpy(ctx->full_iv.ptr + pad, partialiv_val.ptr, partialiv_val.len);
 
-            for (size_t ix = 0; ix < ctx->full_iv.len; ++ix)
-            {
-                ctx->full_iv.ptr[ix] ^= baseiv_val.ptr[ix];
-            }
+        // right-align the partial IV first
+        const size_t pad = ctx->full_iv.len - partialiv_val.len;
+        memset(ctx->full_iv.ptr, 0, pad);
+        memcpy(ctx->full_iv.ptr + pad, partialiv_val.ptr, partialiv_val.len);
+
+        for (size_t ix = 0; ix < ctx->full_iv.len; ++ix)
+        {
+            ctx->full_iv.ptr[ix] ^= baseiv_val.ptr[ix];
         }
+        // computed the full IV here
+        return;
     }
+
+    BSL_LOG_ERR("No full or parital IV header present");
+    ctx->status = BSL_ERR_SECURITY_CONTEXT_CRYPTO_FAILED;
 }
 
 /** Internal processing to source a COSE_Encrypt0 message.
@@ -2197,6 +2361,7 @@ static void BSLX_CoseSc_Encrypt0_Source(BSLX_CoseSc_t *ctx)
     BSLX_CoseMsg_Encrypt0_Init(&msg);
 
     BSLX_CoseSc_SourceHeaders(ctx, &msg.headers, NULL);
+    BSLX_CoseSc_SourceAadScope(ctx);
 
     if (BSL_SUCCESS == ctx->status)
     {
@@ -2304,6 +2469,7 @@ static void BSLX_CoseSc_Encrypt_Source(BSLX_CoseSc_t *ctx)
     BSLX_CoseMsg_Recipient_t *recip = BSLX_CoseMsg_RecipientPtr_ref(*BSLX_CoseMsg_RecipientList_front(msg.recipients));
 
     BSLX_CoseSc_SourceHeaders(ctx, &msg.headers, &recip->headers);
+    BSLX_CoseSc_SourceAadScope(ctx);
 
     if (BSL_SUCCESS == ctx->status)
     {
@@ -2420,6 +2586,366 @@ static void BSLX_CoseSc_Encrypt_VerifyAccept(BSLX_CoseSc_t *ctx, const BSL_Varia
     BSLX_CoseMsg_Encrypt_Deinit(&msg);
 }
 
+/** Internal processing according to Section 4.4 of RFC 9052 to generate
+ * @c Sig_Structure bytes.
+ */
+static void BSLX_CoseSc_Signature_TBS(BSLX_CoseSc_t *ctx, const BSLX_CoseMsg_Headers_t *body,
+                                      const BSLX_CoseMsg_Headers_t *signer, BSLX_CoseSc_ChunkList_t chunklist,
+                                      BSL_Crypto_SignVariant_t *bsl_sig_var)
+{
+    switch (ctx->tgt_alg)
+    {
+        case BSLX_COSEMSG_ALG_ESP256:
+            *bsl_sig_var = BSL_CRYPTO_ECDSA_P256_SHA_256;
+            break;
+        case BSLX_COSEMSG_ALG_ESP384:
+            *bsl_sig_var = BSL_CRYPTO_ECDSA_P384_SHA_384;
+            break;
+        case BSLX_COSEMSG_ALG_ESP512:
+            *bsl_sig_var = BSL_CRYPTO_ECDSA_P521_SHA_512;
+            break;
+        case BSLX_COSEMSG_ALG_MLDSA44:
+            *bsl_sig_var = BSL_CRYPTO_MLDSA_44;
+            break;
+        case BSLX_COSEMSG_ALG_MLDSA65:
+            *bsl_sig_var = BSL_CRYPTO_MLDSA_65;
+            break;
+        case BSLX_COSEMSG_ALG_MLDSA87:
+            *bsl_sig_var = BSL_CRYPTO_MLDSA_87;
+            break;
+            // GCOV_EXCL_START
+        default:
+            BSL_LOG_ERR("Invalid COSE algorithm %" PRId64, ctx->tgt_alg);
+            ctx->status = BSL_ERR_SECURITY_CONTEXT_VALIDATION_FAILED;
+            return;
+            // GCOV_EXCL_STOP
+    }
+
+    { // 4-item array
+        m_bstring_t *data = BSLX_CoseSc_ChunkList_GetBstring(chunklist);
+        BSLX_CoseSc_bstring_AppendHead(*data, CBOR_MAJOR_TYPE_ARRAY, 4);
+    }
+    BSLX_CoseSc_BuildAad(ctx, chunklist, body, signer ? "Signature" : "Signature1");
+    { // length of payload
+        m_bstring_t *data = BSLX_CoseSc_ChunkList_GetBstring(chunklist);
+        BSLX_CoseSc_bstring_AppendHead(*data, CBOR_MAJOR_TYPE_BYTE_STRING, ctx->target_block.btsd_len);
+    }
+    { // the target BTSD as payload
+        BSL_SeqReader_t *seq = BSL_BundleCtx_ReadBTSD(ctx->bundle, ctx->target_block.block_num);
+        // GCOV_EXCL_START
+        if (!seq)
+        {
+            BSL_LOG_ERR("Failed to construct reader");
+            ctx->status = BSL_ERR_SECURITY_CONTEXT_VALIDATION_FAILED;
+            return;
+        }
+        // GCOV_EXCL_STOP
+        BSLX_CoseSc_ChunkItem_t *item = BSLX_CoseSc_ChunkList_push_back_new(chunklist);
+        BSLX_CoseSc_ChunkItem_move_seq(*item, seq);
+    }
+}
+
+/** Internal processing according to Section 4.4 of RFC 9052 to sign.
+ */
+static void BSLX_CoseSc_Signature_Sign(BSLX_CoseSc_t *ctx, const BSLX_CoseMsg_Headers_t *body,
+                                       const BSLX_CoseMsg_Headers_t *signer, BSL_Data_t *signature)
+{
+    int res;
+
+    BSL_Crypto_SignVariant_t bsl_sig_var;
+
+    // Chunks of Sig_Structure
+    BSLX_CoseSc_ChunkList_t chunklist;
+    BSLX_CoseSc_ChunkList_init(chunklist);
+    BSLX_CoseSc_Signature_TBS(ctx, body, signer, chunklist, &bsl_sig_var);
+
+    if (BSL_SUCCESS == ctx->status)
+    {
+        ctx->sig_ctx = BSL_malloc(sizeof(BSL_SigCtx_t));
+
+        res = BSL_SigCtxSign_Init(ctx->sig_ctx, ctx->keyhandle, bsl_sig_var, ctx->sig_nonce_det);
+        // GCOV_EXCL_START
+        if (BSL_SUCCESS != res)
+        {
+            BSL_LOG_ERR("Failed to construct sign context");
+            ctx->status = BSL_ERR_SECURITY_CONTEXT_VALIDATION_FAILED;
+        }
+        // GCOV_EXCL_STOP
+    }
+
+    if (BSL_SUCCESS == ctx->status)
+    {
+        BSLX_CoseSc_ChunkList_it_t chunk_it;
+        for (BSLX_CoseSc_ChunkList_it(chunk_it, chunklist); !BSLX_CoseSc_ChunkList_end_p(chunk_it);
+             BSLX_CoseSc_ChunkList_next(chunk_it))
+        {
+            const BSLX_CoseSc_ChunkItem_t *item = BSLX_CoseSc_ChunkList_cref(chunk_it);
+
+            const m_bstring_t      *data;
+            BSL_SeqReader_t *const *seq;
+            if ((data = BSLX_CoseSc_ChunkItem_cget_data(*item)))
+            {
+                size_t         size = m_bstring_size(*data);
+                const uint8_t *ptr  = m_bstring_view(*data, 0, size);
+
+                res = BSL_SigCtxSign_DigestBuffer(ctx->sig_ctx, ptr, size);
+                // GCOV_EXCL_START
+                if (BSL_SUCCESS != res)
+                {
+                    BSL_LOG_ERR("Failed to process signature");
+                    ctx->status = BSL_ERR_SECURITY_CONTEXT_VALIDATION_FAILED;
+                }
+                // GCOV_EXCL_STOP
+            }
+            else if ((seq = BSLX_CoseSc_ChunkItem_cget_seq(*item)))
+            {
+                res = BSL_SigCtxSign_DigestSeq(ctx->sig_ctx, *seq);
+                // GCOV_EXCL_START
+                if (BSL_SUCCESS != res)
+                {
+                    BSL_LOG_ERR("Failed to process signature");
+                    ctx->status = BSL_ERR_SECURITY_CONTEXT_VALIDATION_FAILED;
+                }
+                // GCOV_EXCL_STOP
+            }
+            // GCOV_EXCL_START
+            else
+            {
+                BSL_LOG_WARNING("Ignoring empty chunk");
+            }
+            // GCOV_EXCL_STOP
+        }
+    }
+
+    { // unconditionally cleanup
+        BSLX_CoseSc_ChunkList_it_t chunk_it;
+        for (BSLX_CoseSc_ChunkList_it(chunk_it, chunklist); !BSLX_CoseSc_ChunkList_end_p(chunk_it);
+             BSLX_CoseSc_ChunkList_next(chunk_it))
+        {
+            BSLX_CoseSc_ChunkItem_t *item = BSLX_CoseSc_ChunkList_ref(chunk_it);
+
+            BSL_SeqReader_t **seq = BSLX_CoseSc_ChunkItem_get_seq(*item);
+            if (seq)
+            {
+                BSL_SeqReader_Destroy(*seq);
+                *seq = NULL;
+            }
+        }
+    }
+    BSLX_CoseSc_ChunkList_clear(chunklist);
+
+    if (BSL_SUCCESS == ctx->status)
+    {
+        res = BSL_SigCtxSign_Finalize(ctx->sig_ctx, signature);
+        // GCOV_EXCL_START
+        if (BSL_SUCCESS != res)
+        {
+            BSL_LOG_ERR("BSL_SigCtxSign_Finalize failed with code %d", res);
+            ctx->status = BSL_ERR_SECURITY_CONTEXT_VALIDATION_FAILED;
+        }
+        // GCOV_EXCL_STOP
+    }
+}
+
+/** Internal processing according to Section 4.4 of RFC 9052 to verify.
+ */
+static void BSLX_CoseSc_Signature_Verify(BSLX_CoseSc_t *ctx, const BSLX_CoseMsg_Headers_t *body,
+                                         const BSLX_CoseMsg_Headers_t *signer, const BSL_Data_t *signature)
+{
+    int res;
+
+    BSL_Crypto_SignVariant_t bsl_sig_var;
+
+    // Chunks of Sig_Structure
+    BSLX_CoseSc_ChunkList_t chunklist;
+    BSLX_CoseSc_ChunkList_init(chunklist);
+    BSLX_CoseSc_Signature_TBS(ctx, body, signer, chunklist, &bsl_sig_var);
+
+    if (BSL_SUCCESS == ctx->status)
+    {
+        ctx->sig_ctx = BSL_malloc(sizeof(BSL_SigCtx_t));
+        // use separate content key when available
+        BSL_Crypto_KeyHandle_t content_key = ctx->cekhandle ? ctx->cekhandle : ctx->keyhandle;
+
+        res = BSL_SigCtxVerify_Init(ctx->sig_ctx, content_key, bsl_sig_var);
+        // GCOV_EXCL_START
+        if (BSL_SUCCESS != res)
+        {
+            BSL_LOG_ERR("Failed to construct verify context");
+            ctx->status = BSL_ERR_SECURITY_CONTEXT_VALIDATION_FAILED;
+        }
+        // GCOV_EXCL_STOP
+    }
+
+    if (BSL_SUCCESS == ctx->status)
+    {
+        BSLX_CoseSc_ChunkList_it_t chunk_it;
+        for (BSLX_CoseSc_ChunkList_it(chunk_it, chunklist); !BSLX_CoseSc_ChunkList_end_p(chunk_it);
+             BSLX_CoseSc_ChunkList_next(chunk_it))
+        {
+            const BSLX_CoseSc_ChunkItem_t *item = BSLX_CoseSc_ChunkList_cref(chunk_it);
+
+            const m_bstring_t      *data;
+            BSL_SeqReader_t *const *seq;
+            if ((data = BSLX_CoseSc_ChunkItem_cget_data(*item)))
+            {
+                size_t         size = m_bstring_size(*data);
+                const uint8_t *ptr  = m_bstring_view(*data, 0, size);
+
+                res = BSL_SigCtxVerify_DigestBuffer(ctx->sig_ctx, ptr, size);
+                // GCOV_EXCL_START
+                if (BSL_SUCCESS != res)
+                {
+                    BSL_LOG_ERR("Failed to process signature");
+                    ctx->status = BSL_ERR_SECURITY_CONTEXT_VALIDATION_FAILED;
+                }
+                // GCOV_EXCL_STOP
+            }
+            else if ((seq = BSLX_CoseSc_ChunkItem_cget_seq(*item)))
+            {
+                res = BSL_SigCtxVerify_DigestSeq(ctx->sig_ctx, *seq);
+                // GCOV_EXCL_START
+                if (BSL_SUCCESS != res)
+                {
+                    BSL_LOG_ERR("Failed to process signature");
+                    ctx->status = BSL_ERR_SECURITY_CONTEXT_VALIDATION_FAILED;
+                }
+                // GCOV_EXCL_STOP
+            }
+            // GCOV_EXCL_START
+            else
+            {
+                BSL_LOG_WARNING("Ignoring empty chunk");
+            }
+            // GCOV_EXCL_STOP
+        }
+    }
+
+    { // unconditionally cleanup
+        BSLX_CoseSc_ChunkList_it_t chunk_it;
+        for (BSLX_CoseSc_ChunkList_it(chunk_it, chunklist); !BSLX_CoseSc_ChunkList_end_p(chunk_it);
+             BSLX_CoseSc_ChunkList_next(chunk_it))
+        {
+            BSLX_CoseSc_ChunkItem_t *item = BSLX_CoseSc_ChunkList_ref(chunk_it);
+
+            BSL_SeqReader_t **seq = BSLX_CoseSc_ChunkItem_get_seq(*item);
+            if (seq)
+            {
+                BSL_SeqReader_Destroy(*seq);
+                *seq = NULL;
+            }
+        }
+    }
+    BSLX_CoseSc_ChunkList_clear(chunklist);
+
+    if (BSL_SUCCESS == ctx->status)
+    {
+        res = BSL_SigCtxVerify_Finalize(ctx->sig_ctx, signature);
+        if (BSL_SUCCESS != res)
+        {
+            BSL_LOG_ERR("BSL_SigCtxVerify_Finalize failed with code %d", res);
+            ctx->status = BSL_ERR_SECURITY_CONTEXT_VALIDATION_FAILED;
+        }
+        else
+        {
+            BSL_LOG_DEBUG("Signature verified");
+        }
+    }
+}
+
+/** Internal processing to source a COSE_Sign1 message.
+ */
+static void BSLX_CoseSc_Sign1_Source(BSLX_CoseSc_t *ctx)
+{
+    int res;
+
+    BSLX_CoseMsg_Sign1_t msg;
+    BSLX_CoseMsg_Sign1_Init(&msg);
+
+    BSLX_CoseSc_SourceHeaders(ctx, &msg.headers, NULL);
+
+    if (BSL_SUCCESS == ctx->status)
+    {
+        BSLX_CoseSc_Signature_Sign(ctx, &msg.headers, NULL, &msg.signature);
+    }
+
+    if (BSL_SUCCESS == ctx->status)
+    {
+        BSLX_CoseSc_AddAadScope(ctx);
+    }
+
+    if (BSL_SUCCESS == ctx->status)
+    {
+        BSL_Data_t msg_enc;
+        BSL_Data_Init(&msg_enc);
+        res = BSL_CBOR_Encode_Twopass(&msg_enc, (BSL_CBOR_Encode_f)&BSLX_CoseMsg_Sign1_Encode, &msg);
+        // GCOV_EXCL_START
+        if (BSL_SUCCESS != res)
+        {
+            BSL_LOG_ERR("Failed to encode Sign1");
+            ctx->status = res;
+        }
+        // GCOV_EXCL_STOP
+        else
+        {
+            BSL_Variant_t *result = BSL_SecOper_AddResult(ctx->sec_oper, BSLX_COSESC_RESULT_COSE_SIGN1);
+            BSL_Variant_SetBytestr(result, msg_enc);
+        }
+        BSL_Data_Deinit(&msg_enc);
+    }
+
+    BSLX_CoseMsg_Sign1_Deinit(&msg);
+}
+
+/** Internal processing to verify a COSE_Sign1 message.
+ */
+static void BSLX_CoseSc_Sign1_VerifyAccept(BSLX_CoseSc_t *ctx, const BSL_Variant_t *result)
+{
+    int res;
+
+    BSLX_CoseSc_GetAndValidateAddlHeaders(ctx);
+    BSLX_CoseSc_GetAndValidateAadScope(ctx);
+    if (BSL_SUCCESS != ctx->status)
+    {
+        // early exit
+        return;
+    }
+
+    BSLX_CoseMsg_Sign1_t msg;
+    BSLX_CoseMsg_Sign1_Init(&msg);
+    {
+        BSL_Data_t msg_enc;
+        BSL_Data_Init(&msg_enc);
+        if (BSL_SUCCESS != BSL_Variant_GetAsBytestr(result, &msg_enc))
+        {
+            BSL_LOG_ERR("Failed to get encoded message");
+            ctx->status = BSL_ERR_SECURITY_CONTEXT_VALIDATION_FAILED;
+        }
+        else
+        {
+            res = BSL_CBOR_Decode(&msg_enc, (BSL_CBOR_Decode_f)&BSLX_CoseMsg_Sign1_Decode, &msg);
+            if (BSL_SUCCESS != res)
+            {
+                BSL_LOG_ERR("Failed to decode COSE_Sign1");
+                ctx->status = BSL_ERR_SECURITY_CONTEXT_VALIDATION_FAILED;
+            }
+        }
+        BSL_Data_Deinit(&msg_enc);
+    }
+
+    if (BSL_SUCCESS == ctx->status)
+    {
+        BSLX_CoseSc_VerifyHeaders(ctx, &msg.headers, NULL);
+    }
+
+    if (BSL_SUCCESS == ctx->status)
+    {
+        BSLX_CoseSc_Signature_Verify(ctx, &msg.headers, NULL, &msg.signature);
+    }
+
+    BSLX_CoseMsg_Sign1_Deinit(&msg);
+}
+
 int BSLX_CoseSc_Execute(BSL_LibCtx_t *lib _U_, BSL_BundleRef_t *bundle, BSL_SecOper_t *sec_oper) // NOSONAR
 {
     BSLX_CoseSc_t ctx;
@@ -2442,25 +2968,53 @@ int BSLX_CoseSc_Execute(BSL_LibCtx_t *lib _U_, BSL_BundleRef_t *bundle, BSL_SecO
             if (ctx.key_alg != ctx.tgt_alg)
             {
                 // has a recipient layer
-                if (ctx.is_bib)
+                switch (ctx.src_msg)
                 {
-                    BSLX_CoseSc_Mac_Source(&ctx);
-                }
-                else
-                {
-                    BSLX_CoseSc_Encrypt_Source(&ctx);
+                    case BSLX_COSESC_RESULT_COSE_MAC0:
+                        BSLX_CoseSc_Mac_Source(&ctx);
+                        break;
+                    case BSLX_COSESC_RESULT_COSE_ENCRYPT0:
+                        BSLX_CoseSc_Encrypt_Source(&ctx);
+                        break;
+                    case BSLX_COSESC_RESULT_COSE_SIGN1:
+                        BSL_LOG_ERR("Mismatch between key alg %" PRId64 " and target alg %" PRId64, ctx.key_alg,
+                                    ctx.tgt_alg);
+                        ctx.status = BSL_ERR_SECURITY_CONTEXT_FAILED;
+                        break;
+                    // GCOV_EXCL_START
+                    case BSLX_COSESC_RESULT_COSE_ENCRYPT:
+                    case BSLX_COSESC_RESULT_COSE_MAC:
+                    case BSLX_COSESC_RESULT_COSE_SIGN:
+                    default:
+                        BSL_LOG_ERR("Unhandled source case %d", ctx.src_msg);
+                        ctx.status = BSL_ERR_SECURITY_CONTEXT_FAILED;
+                        break;
+                        // GCOV_EXCL_STOP
                 }
             }
             else
             {
                 // only one content layer
-                if (ctx.is_bib)
+                switch (ctx.src_msg)
                 {
-                    BSLX_CoseSc_Mac0_Source(&ctx);
-                }
-                else
-                {
-                    BSLX_CoseSc_Encrypt0_Source(&ctx);
+                    case BSLX_COSESC_RESULT_COSE_MAC0:
+                        BSLX_CoseSc_Mac0_Source(&ctx);
+                        break;
+                    case BSLX_COSESC_RESULT_COSE_ENCRYPT0:
+                        BSLX_CoseSc_Encrypt0_Source(&ctx);
+                        break;
+                    case BSLX_COSESC_RESULT_COSE_SIGN1:
+                        BSLX_CoseSc_Sign1_Source(&ctx);
+                        break;
+                    // GCOV_EXCL_START
+                    case BSLX_COSESC_RESULT_COSE_ENCRYPT:
+                    case BSLX_COSESC_RESULT_COSE_MAC:
+                    case BSLX_COSESC_RESULT_COSE_SIGN:
+                    default:
+                        BSL_LOG_ERR("Unhandled source case %d", ctx.src_msg);
+                        ctx.status = BSL_ERR_SECURITY_CONTEXT_FAILED;
+                        break;
+                        // GCOV_EXCL_STOP
                 }
             }
         }
@@ -2474,38 +3028,36 @@ int BSLX_CoseSc_Execute(BSL_LibCtx_t *lib _U_, BSL_BundleRef_t *bundle, BSL_SecO
             }
             else
             {
+                const BSL_Variant_t *result;
                 if (ctx.is_bib)
                 {
-                    const BSL_Variant_t *result_mac0 =
-                        BSL_SecOper_FindResult(ctx.sec_oper, BSLX_COSESC_RESULT_COSE_MAC0);
-                    const BSL_Variant_t *result_mac = BSL_SecOper_FindResult(ctx.sec_oper, BSLX_COSESC_RESULT_COSE_MAC);
-                    if (result_mac0)
+                    if ((result = BSL_SecOper_FindResult(ctx.sec_oper, BSLX_COSESC_RESULT_COSE_MAC0)))
                     {
-                        BSLX_CoseSc_Mac0_VerifyAccept(&ctx, result_mac0);
+                        BSLX_CoseSc_Mac0_VerifyAccept(&ctx, result);
                     }
-                    else if (result_mac)
+                    else if ((result = BSL_SecOper_FindResult(ctx.sec_oper, BSLX_COSESC_RESULT_COSE_MAC)))
                     {
-                        BSLX_CoseSc_Mac_VerifyAccept(&ctx, result_mac);
+                        BSLX_CoseSc_Mac_VerifyAccept(&ctx, result);
+                    }
+                    else if ((result = BSL_SecOper_FindResult(ctx.sec_oper, BSLX_COSESC_RESULT_COSE_SIGN1)))
+                    {
+                        BSLX_CoseSc_Sign1_VerifyAccept(&ctx, result);
                     }
                     else
                     {
-                        BSL_LOG_ERR("Need either a COSE_Mac0 or COSE_Mac result");
+                        BSL_LOG_ERR("Need either a COSE_Mac0 or COSE_Mac or COSE_Sign1 result");
                         ctx.status = BSL_ERR_SECURITY_CONTEXT_FAILED;
                     }
                 }
                 else
                 {
-                    const BSL_Variant_t *result_enc0 =
-                        BSL_SecOper_FindResult(ctx.sec_oper, BSLX_COSESC_RESULT_COSE_ENCRYPT0);
-                    const BSL_Variant_t *result_enc =
-                        BSL_SecOper_FindResult(ctx.sec_oper, BSLX_COSESC_RESULT_COSE_ENCRYPT);
-                    if (result_enc0)
+                    if ((result = BSL_SecOper_FindResult(ctx.sec_oper, BSLX_COSESC_RESULT_COSE_ENCRYPT0)))
                     {
-                        BSLX_CoseSc_Encrypt0_VerifyAccept(&ctx, result_enc0);
+                        BSLX_CoseSc_Encrypt0_VerifyAccept(&ctx, result);
                     }
-                    else if (result_enc)
+                    else if ((result = BSL_SecOper_FindResult(ctx.sec_oper, BSLX_COSESC_RESULT_COSE_ENCRYPT)))
                     {
-                        BSLX_CoseSc_Encrypt_VerifyAccept(&ctx, result_enc);
+                        BSLX_CoseSc_Encrypt_VerifyAccept(&ctx, result);
                     }
                     else
                     {

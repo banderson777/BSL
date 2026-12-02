@@ -26,6 +26,7 @@
  *
  */
 #include "AbsSecBlock.h"
+#include "BundleRefState.h"
 #include "CBOR.h"
 #include "PublicInterfaceImpl.h"
 #include "SecOperation.h"
@@ -33,17 +34,67 @@
 
 #include "bsl/BPSecLib_Private.h"
 
+/**
+ * Validate RFC 9172 constraints, common to all security contexts.
+ * Specific checks include:
+ * - BCB cannot target primary block
+ * - BIB cannot target another BIB or BCB
+ * - BCB Cannot target another BCB
+ */
+static bool Validate_RFC9172_Constraints_SecOper(const BSL_BundleRef_t *bundle, const BSL_SecOper_t *sec_oper)
+{
+    if (!BSL_SecOper_IsRoleSource(sec_oper))
+    {
+        return true;
+    }
+
+    const uint64_t target_block_num = BSL_SecOper_GetTargetBlockNum(sec_oper);
+    if (BSL_SecOper_IsBCB(sec_oper) && target_block_num == BSL_BLOCK_TYPE_PRIMARY)
+    {
+        BSL_LOG_ERR("Invalid SecOp: BCB Cannot target primary block");
+        return false;
+    }
+
+    if (target_block_num > 0)
+    {
+        BSL_CanonicalBlock_t target_block;
+        if (BSL_SUCCESS != BSL_BundleCtx_GetBlockMetadata(bundle, target_block_num, &target_block))
+        {
+            // Leave host metadata errors to the normal backend/host validation path.
+            BSL_LOG_ERR("Error getting target metadata on SecOp validation");
+            return true;
+        }
+
+        if (BSL_SecOper_IsBIB(sec_oper)
+            && (target_block.type_code == BSL_BLOCK_TYPE_BIB || target_block.type_code == BSL_BLOCK_TYPE_BCB))
+        {
+            BSL_LOG_ERR("Invalid SecOp: BIB Cannot target another BIB/BCB");
+            return false;
+        }
+
+        if (BSL_SecOper_IsBCB(sec_oper) && target_block.type_code == BSL_BLOCK_TYPE_BCB)
+        {
+            BSL_LOG_ERR("Invalid SecOp: BCB Cannot target another BCB");
+            return false;
+        }
+    }
+
+    return true;
+}
+
 static int Encode_ASB(BSL_LibCtx_t *lib, BSL_BundleRef_t *bundle, uint64_t blk_num, const BSL_AbsSecBlock_t *asb)
 {
     BSL_Data_t asb_data;
     BSL_Data_Init(&asb_data);
 
     int res = BSL_CBOR_Encode_Twopass(&asb_data, (BSL_CBOR_Encode_f)&BSL_AbsSecBlock_Encode, asb);
+    // GCOV_EXCL_START
     if (BSL_SUCCESS != res)
     {
         BSL_Data_Deinit(&asb_data);
         return res;
     }
+    // GCOV_EXCL_STOP
 
     BSL_SeqWriter_t *btsd_write = BSL_BundleCtx_WriteBTSD(bundle, blk_num, asb_data.len);
     if (!btsd_write)
@@ -54,11 +105,15 @@ static int Encode_ASB(BSL_LibCtx_t *lib, BSL_BundleRef_t *bundle, uint64_t blk_n
     }
 
     int retval = BSL_SUCCESS;
-    if (BSL_SeqWriter_Put(btsd_write, asb_data.ptr, asb_data.len))
+
+    res = BSL_SeqWriter_Put(btsd_write, asb_data.ptr, asb_data.len);
+    // GCOV_EXCL_START
+    if (BSL_SUCCESS != res)
     {
         BSL_LOG_ERR("Failed to write BTSD");
         retval = BSL_ERR_ENCODING;
     }
+    // GCOV_EXCL_STOP
     // finalize the write
     BSL_SeqWriter_Destroy(btsd_write, retval == BSL_SUCCESS);
 
@@ -87,22 +142,22 @@ static int BSL_ExecAnySource_Pre(BSL_LibCtx_t *lib _U_, BSL_BundleRef_t *bundle 
     return BSL_SUCCESS;
 }
 
-/** Common handling of informing new ASB content after an operation.
- */
-static int BSL_ExecAnySource_Post(BSL_LibCtx_t *lib, BSL_BundleRef_t *bundle, BSL_SecOper_t *sec_oper,
-                                  BSL_AbsSecBlock_t *asb)
+static int BSL_ExecAnySource_Post_TargetIndependent(const BSL_SecOper_t *sec_oper, BSL_AbsSecBlock_t *asb)
 {
-    // un-reference outside of execution
-    sec_oper->sec_src_eid = NULL;
+    // target-independent data
 
-    BSL_CanonicalBlock_t sec_blk;
-    if (BSL_BundleCtx_GetBlockMetadata(bundle, sec_oper->sec_block_num, &sec_blk) != BSL_SUCCESS)
+    // If ASB already has a target, verify our "new" params are the same
+    if (BSL_AbsSecBlock_TargetList_size(asb->target_results) > 0)
     {
-        BSL_LOG_ERR("Failed to get security block");
-        return BSL_ERR_HOST_CALLBACK_FAILED;
+        BSL_LOG_DEBUG("ASB already has a SecOp, verifying new params are identical");
+        if (!BSLB_VariantPtrMap_equal_p(asb->params, sec_oper->_params))
+        {
+            BSL_LOG_ERR("SecOper uses correlation ID %" PRId64 ", but has mismatched parameters",
+                        sec_oper->correlation_id);
+            return BSL_ERR_CORRELATION_MISMATCH;
+        }
     }
 
-    // target-independent data
     BSLB_VariantPtrMap_it_t param_it;
     for (BSLB_VariantPtrMap_it(param_it, sec_oper->_params); !BSLB_VariantPtrMap_end_p(param_it);
          BSLB_VariantPtrMap_next(param_it))
@@ -112,6 +167,11 @@ static int BSL_ExecAnySource_Post(BSL_LibCtx_t *lib, BSL_BundleRef_t *bundle, BS
         BSLB_VariantPtrMap_set_at(asb->params, *(pair->key_ptr), *(pair->value_ptr));
     }
 
+    return BSL_SUCCESS;
+}
+
+static void BSL_ExecAnySource_Post_TargetSpecific(const BSL_SecOper_t *sec_oper, BSL_AbsSecBlock_t *asb)
+{
     // target-specific data
     BSL_AbsSecBlock_Target_t *tgt = BSL_AbsSecBlock_AddTarget(asb, sec_oper->target_block_num);
 
@@ -123,12 +183,42 @@ static int BSL_ExecAnySource_Post(BSL_LibCtx_t *lib, BSL_BundleRef_t *bundle, BS
         // copy shared ptr
         BSLB_VariantPtrMap_set_at(tgt->results, *(pair->key_ptr), *(pair->value_ptr));
     }
+}
 
-    int res = Encode_ASB(lib, bundle, sec_blk.block_num, asb);
+/** Common handling of informing new ASB content after an operation.
+ */
+static int BSL_ExecAnySource_Post(BSL_LibCtx_t *lib, BSL_BundleRef_t *bundle, BSL_SecOper_t *sec_oper,
+                                  BSL_AbsSecBlock_t *asb)
+{
+    // un-reference outside of execution
+    sec_oper->sec_src_eid = NULL;
+
+    BSL_CanonicalBlock_t sec_blk;
+
+    int res = BSL_BundleCtx_GetBlockMetadata(bundle, sec_oper->sec_block_num, &sec_blk);
+    // GCOV_EXCL_START
+    if (BSL_SUCCESS != res)
+    {
+        BSL_LOG_ERR("Failed to get security block");
+        return BSL_ERR_HOST_CALLBACK_FAILED;
+    }
+    // GCOV_EXCL_STOP
+
+    res = BSL_ExecAnySource_Post_TargetIndependent(sec_oper, asb);
+    if (res != BSL_SUCCESS)
+    {
+        BSL_TlmCounters_IncrementCounter(lib, BSL_TLM_SECOP_FAIL_COUNT, 1);
+        return res;
+    }
+    BSL_ExecAnySource_Post_TargetSpecific(sec_oper, asb);
+
+    res = Encode_ASB(lib, bundle, sec_blk.block_num, asb);
+    // GCOV_EXCL_START
     if (res != BSL_SUCCESS)
     {
         BSL_TlmCounters_IncrementCounter(lib, BSL_TLM_SECOP_FAIL_COUNT, 1);
     }
+    // GCOV_EXCL_STOP
 
     return BSL_SUCCESS;
 }
@@ -144,27 +234,56 @@ int BSL_ExecBIBSource(BSL_SecCtx_Execute_f sec_context_fn, BSL_LibCtx_t *lib, BS
 
     BSL_TlmCounters_IncrementCounter(lib, BSL_TLM_SECOP_SOURCE_COUNT, 1);
 
-    // policy may request a block number
-    int res = BSL_BundleCtx_CreateBlock(bundle, BSL_SECBLOCKTYPE_BIB, &sec_oper->sec_block_num);
-    if (BSL_SUCCESS != res)
+    BSL_AbsSecBlockPtr_t *asb_ptr           = NULL;
+    BSL_AbsSecBlock_t    *asb               = NULL;
+    bool                  asb_alredy_exists = false;
+    if (sec_oper->correlation_id > 0)
     {
-        BSL_LOG_ERR("Failed to create BIB block, error=%d", res);
-        retval = BSL_ERR_BUNDLE_OPERATION_FAILED;
-    }
-    else
-    {
-        BSL_LOG_DEBUG("Created new BIB block number = %" PRIu64, sec_oper->sec_block_num);
-        CHK_PROPERTY(sec_oper->sec_block_num > 1);
+        BSL_LOG_INFO("Correlation ID non-zero = %" PRIu64, sec_oper->correlation_id);
+        BSL_AbsSecBlockPtr_t **found_asb = BSLB_AsbPtrMap_get(bundle->bsl_data->correlations, sec_oper->correlation_id);
+        if (found_asb)
+        {
+            BSL_LOG_DEBUG("Correlation ID indicates to add this SecOp to an existing ASB");
+            asb_ptr                 = BSL_AbsSecBlockPtr_acquire(*found_asb);
+            asb                     = BSL_AbsSecBlockPtr_ref(asb_ptr);
+            sec_oper->sec_block_num = asb->sec_block_num;
+            asb_alredy_exists       = true;
+        }
     }
 
-    BSL_AbsSecBlock_t asb;
-    BSL_AbsSecBlock_Init(&asb);
-    if (BSL_SUCCESS == retval)
+    int res;
+    if (!asb_alredy_exists)
     {
-        res = BSL_ExecAnySource_Pre(lib, bundle, sec_oper, &asb);
+        asb_ptr = BSL_AbsSecBlockPtr_new();
+        asb     = BSL_AbsSecBlockPtr_ref(asb_ptr);
+
+        // policy may request a block number
+        res = BSL_BundleCtx_CreateBlock(bundle, BSL_SECBLOCKTYPE_BIB, &sec_oper->sec_block_num);
         if (BSL_SUCCESS != res)
         {
+            BSL_LOG_ERR("Failed to create BIB block, error=%d", res);
             retval = BSL_ERR_BUNDLE_OPERATION_FAILED;
+        }
+        else
+        {
+            BSL_LOG_DEBUG("Created new BIB block number = %" PRIu64, sec_oper->sec_block_num);
+            CHK_PROPERTY(sec_oper->sec_block_num > 1);
+        }
+
+        asb->sec_block_num = sec_oper->sec_block_num;
+        BSLB_AsbPtrMap_set_at(bundle->bsl_data->bibs, sec_oper->sec_block_num, asb_ptr);
+        if (sec_oper->correlation_id > 0)
+        {
+            BSLB_AsbPtrMap_set_at(bundle->bsl_data->correlations, sec_oper->correlation_id, asb_ptr);
+        }
+
+        if (BSL_SUCCESS == retval)
+        {
+            res = BSL_ExecAnySource_Pre(lib, bundle, sec_oper, asb);
+            if (BSL_SUCCESS != res)
+            {
+                retval = BSL_ERR_BUNDLE_OPERATION_FAILED;
+            }
         }
     }
 
@@ -180,7 +299,7 @@ int BSL_ExecBIBSource(BSL_SecCtx_Execute_f sec_context_fn, BSL_LibCtx_t *lib, BS
 
     if (BSL_SUCCESS == retval)
     {
-        res = BSL_ExecAnySource_Post(lib, bundle, sec_oper, &asb);
+        res = BSL_ExecAnySource_Post(lib, bundle, sec_oper, asb);
         if (BSL_SUCCESS != res)
         {
             retval = BSL_ERR_SECURITY_OPERATION_FAILED;
@@ -193,44 +312,18 @@ int BSL_ExecBIBSource(BSL_SecCtx_Execute_f sec_context_fn, BSL_LibCtx_t *lib, BS
         BSL_TlmCounters_IncrementCounter(lib, BSL_TLM_SECOP_FAIL_COUNT, 1);
     }
 
-    BSL_AbsSecBlock_Deinit(&asb);
+    BSL_BundleRefState_RepopulateTgts(bundle->bsl_data->bib_tgts, asb_ptr);
+    BSL_AbsSecBlockPtr_release(asb_ptr);
+
     return retval;
 }
 
 /** Common handling of binding to existing ASB content from an operation.
  */
-static int BSL_ExecAnyVerifierAcceptor_Pre(BSL_LibCtx_t *lib, const BSL_BundleRef_t *bundle, BSL_SecOper_t *sec_oper,
-                                           const BSL_AbsSecBlock_t *asb)
+static int BSL_ExecAnyVerifierAcceptor_Pre(BSL_LibCtx_t *lib _U_, const BSL_BundleRef_t *bundle _U_,
+                                           BSL_SecOper_t *sec_oper, const BSL_AbsSecBlock_t *asb)
 {
-    BSL_CanonicalBlock_t sec_blk;
-
-    int res = BSL_BundleCtx_GetBlockMetadata(bundle, sec_oper->sec_block_num, &sec_blk);
-    if (res != BSL_SUCCESS)
-    {
-        BSL_LOG_ERR("Could not get block metadata for security block number %" PRIu64, sec_oper->sec_block_num);
-        return BSL_ERR_HOST_CALLBACK_FAILED;
-    }
-
-    // ASB decoder needs the whole BTSD now
-    BSL_Data_t btsd_copy;
-    res = BSL_Data_InitBuffer(&btsd_copy, sec_blk.btsd_len);
-    CHK_PROPERTY(BSL_SUCCESS == res);
-
-    BSL_SeqReader_t *btsd_read = BSL_BundleCtx_ReadBTSD(bundle, sec_blk.block_num);
-    BSL_SeqReader_Get(btsd_read, btsd_copy.ptr, &btsd_copy.len);
-    BSL_SeqReader_Destroy(btsd_read);
-
-    if (BSL_CBOR_Decode(&btsd_copy, (BSL_CBOR_Decode_f)&BSL_AbsSecBlock_Decode, asb) != BSL_SUCCESS)
-    {
-        BSL_LOG_ERR("Failed to parse ASB CBOR");
-        BSL_Data_Deinit(&btsd_copy);
-        BSL_TlmCounters_IncrementCounter(lib, BSL_TLM_SECOP_FAIL_COUNT, 1);
-        return BSL_ERR_DECODING;
-    }
-    BSL_TlmCounters_IncrementCounter(lib, BSL_TLM_ASB_DECODE_BYTES, sec_blk.btsd_len);
-    BSL_TlmCounters_IncrementCounter(lib, BSL_TLM_ASB_DECODE_COUNT, 1);
-    BSL_Data_Deinit(&btsd_copy);
-
+    CHK_ARG_NONNULL(asb);
     CHK_PROPERTY(BSL_AbsSecBlock_IsConsistent(asb));
 
     // reference to persistent instance
@@ -278,17 +371,23 @@ static int BSL_ExecAnyVerifierAcceptor_Pre(BSL_LibCtx_t *lib, const BSL_BundleRe
 int BSL_ExecBIBVerifierAcceptor(BSL_SecCtx_Execute_f sec_context_fn, BSL_LibCtx_t *lib, BSL_BundleRef_t *bundle,
                                 BSL_SecOper_t *sec_oper)
 {
+    CHK_ARG_NONNULL(sec_context_fn);
     CHK_ARG_NONNULL(lib);
     CHK_ARG_NONNULL(bundle);
     CHK_PRECONDITION(BSL_SecOper_IsConsistent(sec_oper));
 
-    BSL_AbsSecBlock_t asb;
-    BSL_AbsSecBlock_Init(&asb);
-    int res = BSL_ExecAnyVerifierAcceptor_Pre(lib, bundle, sec_oper, &asb);
+    BSL_AbsSecBlockPtr_t **found_asb = BSLB_AsbPtrMap_get(bundle->bsl_data->bibs, sec_oper->sec_block_num);
+    if (!found_asb)
+    {
+        BSL_LOG_ERR("Sec oper references unknown BIB block number %" PRIu64, sec_oper->sec_block_num);
+        return BSL_ERR_FAILURE;
+    }
+    BSL_AbsSecBlock_t *asb = BSL_AbsSecBlockPtr_ref(*found_asb);
+
+    int res = BSL_ExecAnyVerifierAcceptor_Pre(lib, bundle, sec_oper, asb);
     if (res != BSL_SUCCESS)
     {
         BSL_LOG_ERR("Could not get existing ASB information");
-        BSL_AbsSecBlock_Deinit(&asb);
         BSL_TlmCounters_IncrementCounter(lib, BSL_TLM_SECOP_FAIL_COUNT, 1);
         return res;
     }
@@ -297,7 +396,6 @@ int BSL_ExecBIBVerifierAcceptor(BSL_SecCtx_Execute_f sec_context_fn, BSL_LibCtx_
     if (sec_context_result != BSL_SUCCESS)
     {
         BSL_LOG_ERR("BIB Sec Ctx processing for verifier/acceptor failed!");
-        BSL_AbsSecBlock_Deinit(&asb);
         BSL_TlmCounters_IncrementCounter(lib, BSL_TLM_SECOP_FAIL_COUNT, 1);
         return BSL_ERR_SECURITY_OPERATION_FAILED;
     }
@@ -309,45 +407,38 @@ int BSL_ExecBIBVerifierAcceptor(BSL_SecCtx_Execute_f sec_context_fn, BSL_LibCtx_
     if (BSL_SecOper_IsRoleVerifier(sec_oper))
     {
         BSL_TlmCounters_IncrementCounter(lib, BSL_TLM_SECOP_VERIFIER_COUNT, 1);
-        BSL_AbsSecBlock_Deinit(&asb);
         return BSL_SUCCESS;
     }
 
-    // TODO/FIXME - This logic seems to be correct, but should be refactored and simplified.
-    // There are too many branches/conditionals each with their own return statement.
-
-    // If secop is to accept, BIB must be removed from bundle
     uint64_t target_block_num = BSL_SecOper_GetTargetBlockNum(sec_oper);
-    int      status           = BSL_AbsSecBlock_StripResults(&asb, target_block_num);
-    if (status <= 0)
+    // If secop is to accept, the operation (target) must be removed from bundle
+    BSL_AbsSecBlock_StripResults(asb, target_block_num);
+    BSL_BundleRefState_RepopulateTgts(bundle->bsl_data->bib_tgts, *found_asb);
+    if (BSL_AbsSecBlock_IsEmpty(asb))
     {
-        BSL_LOG_ERR("Failure to strip ASB of results");
-        BSL_AbsSecBlock_Deinit(&asb);
-        BSL_TlmCounters_IncrementCounter(lib, BSL_TLM_SECOP_FAIL_COUNT, 1);
-        return BSL_ERR_FAILURE;
-    }
-
-    if (BSL_AbsSecBlock_IsEmpty(&asb))
-    {
-        if (BSL_BundleCtx_RemoveBlock(bundle, sec_oper->sec_block_num) != BSL_SUCCESS)
+        BSLB_AsbPtrMap_erase(bundle->bsl_data->bibs, sec_oper->sec_block_num);
+        res = BSL_BundleCtx_RemoveBlock(bundle, sec_oper->sec_block_num);
+        // GCOV_EXCL_START
+        if (res != BSL_SUCCESS)
         {
             BSL_LOG_ERR("Failed to remove block when ASB is empty");
-            BSL_AbsSecBlock_Deinit(&asb);
             BSL_TlmCounters_IncrementCounter(lib, BSL_TLM_SECOP_FAIL_COUNT, 1);
             return BSL_ERR_HOST_CALLBACK_FAILED;
         }
+        // GCOV_EXCL_STOP
     }
     else
     {
-        res = Encode_ASB(lib, bundle, sec_oper->sec_block_num, &asb);
+        res = Encode_ASB(lib, bundle, sec_oper->sec_block_num, asb);
+        // GCOV_EXCL_START
         if (res != BSL_SUCCESS)
         {
             BSL_TlmCounters_IncrementCounter(lib, BSL_TLM_SECOP_FAIL_COUNT, 1);
             return res;
         }
+        // GCOV_EXCL_STOP
     }
     BSL_TlmCounters_IncrementCounter(lib, BSL_TLM_SECOP_ACCEPTOR_COUNT, 1);
-    BSL_AbsSecBlock_Deinit(&asb);
 
     return BSL_SUCCESS;
 }
@@ -356,16 +447,22 @@ int BSL_ExecBCBVerifierAcceptor(BSL_SecCtx_Execute_f sec_context_fn, BSL_LibCtx_
                                 BSL_SecOper_t *sec_oper)
 {
     CHK_ARG_NONNULL(sec_context_fn);
+    CHK_ARG_NONNULL(lib);
     CHK_ARG_NONNULL(bundle);
-    CHK_ARG_NONNULL(sec_oper);
+    CHK_PRECONDITION(BSL_SecOper_IsConsistent(sec_oper));
 
-    BSL_AbsSecBlock_t asb;
-    BSL_AbsSecBlock_Init(&asb);
-    int res = BSL_ExecAnyVerifierAcceptor_Pre(lib, bundle, sec_oper, &asb);
+    BSL_AbsSecBlockPtr_t **found_asb = BSLB_AsbPtrMap_get(bundle->bsl_data->bcbs, sec_oper->sec_block_num);
+    if (!found_asb)
+    {
+        BSL_LOG_ERR("Sec oper references unknown BCB block number %" PRIu64, sec_oper->sec_block_num);
+        return BSL_ERR_FAILURE;
+    }
+    BSL_AbsSecBlock_t *asb = BSL_AbsSecBlockPtr_ref(*found_asb);
+
+    int res = BSL_ExecAnyVerifierAcceptor_Pre(lib, bundle, sec_oper, asb);
     if (res != BSL_SUCCESS)
     {
         BSL_LOG_ERR("Could not get existing ASB information");
-        BSL_AbsSecBlock_Deinit(&asb);
         BSL_TlmCounters_IncrementCounter(lib, BSL_TLM_SECOP_FAIL_COUNT, 1);
         return res;
     }
@@ -374,7 +471,6 @@ int BSL_ExecBCBVerifierAcceptor(BSL_SecCtx_Execute_f sec_context_fn, BSL_LibCtx_
     if (sec_context_result != BSL_SUCCESS)
     {
         BSL_LOG_ERR("BCB Sec Ctx processing for verifier/acceptor failed!");
-        BSL_AbsSecBlock_Deinit(&asb);
         BSL_TlmCounters_IncrementCounter(lib, BSL_TLM_SECOP_FAIL_COUNT, 1);
         return BSL_ERR_SECURITY_OPERATION_FAILED;
     }
@@ -383,42 +479,59 @@ int BSL_ExecBCBVerifierAcceptor(BSL_SecCtx_Execute_f sec_context_fn, BSL_LibCtx_
     if (BSL_SecOper_IsRoleVerifier(sec_oper))
     {
         BSL_TlmCounters_IncrementCounter(lib, BSL_TLM_SECOP_VERIFIER_COUNT, 1);
-        BSL_AbsSecBlock_Deinit(&asb);
         return BSL_SUCCESS;
     }
 
-    // If secop is to accept, BCB must be removed from bundle
     uint64_t target_block_num = BSL_SecOper_GetTargetBlockNum(sec_oper);
-    int      status           = BSL_AbsSecBlock_StripResults(&asb, target_block_num);
-    if (status <= 0)
+    // If secop is to accept, the operation (target) must be removed from bundle
+    BSL_AbsSecBlock_StripResults(asb, target_block_num);
+    BSL_BundleRefState_RepopulateTgts(bundle->bsl_data->bcb_tgts, *found_asb);
+    if (BSL_AbsSecBlock_IsEmpty(asb))
     {
-        BSL_LOG_ERR("Failure to strip ASB of results");
-        BSL_AbsSecBlock_Deinit(&asb);
-        BSL_TlmCounters_IncrementCounter(lib, BSL_TLM_SECOP_FAIL_COUNT, 1);
-        return BSL_ERR_FAILURE;
-    }
-
-    if (BSL_AbsSecBlock_IsEmpty(&asb))
-    {
-        if (BSL_BundleCtx_RemoveBlock(bundle, sec_oper->sec_block_num) != BSL_SUCCESS)
+        BSLB_AsbPtrMap_erase(bundle->bsl_data->bcbs, sec_oper->sec_block_num);
+        res = BSL_BundleCtx_RemoveBlock(bundle, sec_oper->sec_block_num);
+        // GCOV_EXCL_START
+        if (res != BSL_SUCCESS)
         {
             BSL_LOG_ERR("Failed to remove block when ASB is empty");
-            BSL_AbsSecBlock_Deinit(&asb);
             BSL_TlmCounters_IncrementCounter(lib, BSL_TLM_SECOP_FAIL_COUNT, 1);
             return BSL_ERR_HOST_CALLBACK_FAILED;
         }
+        // GCOV_EXCL_STOP
     }
     else
     {
-        res = Encode_ASB(lib, bundle, sec_oper->sec_block_num, &asb);
+        res = Encode_ASB(lib, bundle, sec_oper->sec_block_num, asb);
+        // GCOV_EXCL_START
         if (res != BSL_SUCCESS)
         {
             BSL_TlmCounters_IncrementCounter(lib, BSL_TLM_SECOP_FAIL_COUNT, 1);
             return res;
         }
+        // GCOV_EXCL_STOP
     }
     BSL_TlmCounters_IncrementCounter(lib, BSL_TLM_SECOP_ACCEPTOR_COUNT, 1);
-    BSL_AbsSecBlock_Deinit(&asb);
+
+    {
+        BSL_CanonicalBlock_t block;
+        // if the target was a security block, process its new plaintext
+        res = BSL_BundleCtx_GetBlockMetadata(bundle, sec_oper->target_block_num, &block);
+        // GCOV_EXCL_START
+        if (BSL_SUCCESS != res)
+        {
+            BSL_LOG_ERR("Failed to get decrypted target info");
+        }
+        // GCOV_EXCL_STOP
+        else if ((block.type_code == BSL_SECBLOCKTYPE_BIB) || (block.type_code == BSL_SECBLOCKTYPE_BCB))
+        {
+            res = BSL_BundleRefState_CacheASB(bundle->bsl_data, bundle, &block);
+            if (BSL_SUCCESS != res)
+            {
+                BSL_LOG_ERR("Failed to get ASB for block number %" PRIu64, sec_oper->target_block_num);
+                // still treat the secop as success
+            }
+        }
+    }
 
     return BSL_SUCCESS;
 }
@@ -434,27 +547,56 @@ int BSL_ExecBCBSource(BSL_SecCtx_Execute_f sec_context_fn, BSL_LibCtx_t *lib, BS
 
     BSL_TlmCounters_IncrementCounter(lib, BSL_TLM_SECOP_SOURCE_COUNT, 1);
 
-    // policy may request a block number
-    int res = BSL_BundleCtx_CreateBlock(bundle, BSL_SECBLOCKTYPE_BCB, &sec_oper->sec_block_num);
-    if (BSL_SUCCESS != res)
+    BSL_AbsSecBlockPtr_t *asb_ptr           = NULL;
+    BSL_AbsSecBlock_t    *asb               = NULL;
+    bool                  asb_alredy_exists = false;
+    if (sec_oper->correlation_id > 0)
     {
-        BSL_LOG_ERR("Failed to create BCB block, error=%d", res);
-        retval = BSL_ERR_BUNDLE_OPERATION_FAILED;
-    }
-    else
-    {
-        BSL_LOG_DEBUG("Created new BCB block number = %" PRIu64, sec_oper->sec_block_num);
-        CHK_PROPERTY(sec_oper->sec_block_num > 1);
+        BSL_LOG_INFO("Correlation ID non-zero = %" PRIu64, sec_oper->correlation_id);
+        BSL_AbsSecBlockPtr_t **found_asb = BSLB_AsbPtrMap_get(bundle->bsl_data->correlations, sec_oper->correlation_id);
+        if (found_asb)
+        {
+            BSL_LOG_DEBUG("Correlation ID indicates to add this SecOp to an existing ASB");
+            asb_ptr                 = BSL_AbsSecBlockPtr_acquire(*found_asb);
+            asb                     = BSL_AbsSecBlockPtr_ref(asb_ptr);
+            sec_oper->sec_block_num = asb->sec_block_num;
+            asb_alredy_exists       = true;
+        }
     }
 
-    BSL_AbsSecBlock_t asb;
-    BSL_AbsSecBlock_Init(&asb);
-    if (BSL_SUCCESS == retval)
+    int res;
+    if (!asb_alredy_exists)
     {
-        res = BSL_ExecAnySource_Pre(lib, bundle, sec_oper, &asb);
+        asb_ptr = BSL_AbsSecBlockPtr_new();
+        asb     = BSL_AbsSecBlockPtr_ref(asb_ptr);
+
+        // policy may request a block number
+        res = BSL_BundleCtx_CreateBlock(bundle, BSL_SECBLOCKTYPE_BCB, &sec_oper->sec_block_num);
         if (BSL_SUCCESS != res)
         {
+            BSL_LOG_ERR("Failed to create BCB block, error=%d", res);
             retval = BSL_ERR_BUNDLE_OPERATION_FAILED;
+        }
+        else
+        {
+            BSL_LOG_DEBUG("Created new BCB block number = %" PRIu64, sec_oper->sec_block_num);
+            CHK_PROPERTY(sec_oper->sec_block_num > 1);
+        }
+
+        asb->sec_block_num = sec_oper->sec_block_num;
+        BSLB_AsbPtrMap_set_at(bundle->bsl_data->bcbs, sec_oper->sec_block_num, asb_ptr);
+        if (sec_oper->correlation_id > 0)
+        {
+            BSLB_AsbPtrMap_set_at(bundle->bsl_data->correlations, sec_oper->correlation_id, asb_ptr);
+        }
+
+        if (BSL_SUCCESS == retval)
+        {
+            res = BSL_ExecAnySource_Pre(lib, bundle, sec_oper, asb);
+            if (BSL_SUCCESS != res)
+            {
+                retval = BSL_ERR_BUNDLE_OPERATION_FAILED;
+            }
         }
     }
 
@@ -474,7 +616,7 @@ int BSL_ExecBCBSource(BSL_SecCtx_Execute_f sec_context_fn, BSL_LibCtx_t *lib, BS
 
     if (BSL_SUCCESS == retval)
     {
-        res = BSL_ExecAnySource_Post(lib, bundle, sec_oper, &asb);
+        res = BSL_ExecAnySource_Post(lib, bundle, sec_oper, asb);
         if (BSL_SUCCESS != res)
         {
             retval = BSL_ERR_SECURITY_OPERATION_FAILED;
@@ -487,7 +629,9 @@ int BSL_ExecBCBSource(BSL_SecCtx_Execute_f sec_context_fn, BSL_LibCtx_t *lib, BS
         BSL_TlmCounters_IncrementCounter(lib, BSL_TLM_SECOP_FAIL_COUNT, 1);
     }
 
-    BSL_AbsSecBlock_Deinit(&asb);
+    BSL_BundleRefState_RepopulateTgts(bundle->bsl_data->bcb_tgts, asb_ptr);
+    BSL_AbsSecBlockPtr_release(asb_ptr);
+
     return retval;
 }
 
@@ -512,6 +656,12 @@ int BSL_SecCtx_ExecutePolicyActionSet(BSL_LibCtx_t *lib, BSL_BundleRef_t *bundle
          BSL_SecActionList_next(act_it))
     {
         BSL_SecurityAction_t *act = BSL_SecActionList_ref(act_it);
+        if (BSL_ACTION_VALIDATION_FAILURE == act->validation_state)
+        {
+            BSL_LOG_WARNING("Skipping security action due to previous BSL validation failure");
+            continue;
+        }
+
         for (size_t i = 0; i < BSL_SecurityAction_CountSecOpers(act); i++)
         {
             BSL_SecOper_t *sec_oper = BSL_SecurityAction_GetSecOperAtIndex(act, i);
@@ -582,9 +732,121 @@ int BSL_SecCtx_ValidatePolicyActionSet(BSL_LibCtx_t *lib, BSL_BundleRef_t *bundl
         for (BSL_SecOperList_it(secoplist_it, action->sec_op_list); !BSL_SecOperList_end_p(secoplist_it);
              BSL_SecOperList_next(secoplist_it))
         {
-            BSL_SecOper_t          *sec_oper = BSL_SecOperList_ref(secoplist_it);
-            const BSL_SecCtxDesc_t *sec_ctx  = BSL_SecCtxDict_cget(lib->sc_reg, sec_oper->context_id);
+            BSL_SecOper_t *sec_oper = BSL_SecOperList_ref(secoplist_it);
 
+            // general operation consistency
+            if (sec_oper->_role != BSL_SECROLE_SOURCE)
+            {
+                if (sec_oper->correlation_id > 0)
+                {
+                    BSL_LOG_WARNING("WARNING: Correlation non-zero for non-source role security operation; Will have "
+                                    "no effect on processing.");
+                }
+                // existing target lookup
+                BSLB_AsbPtrSetMap_t *tgtmap;
+                switch (sec_oper->_service_type)
+                {
+                    case BSL_SECBLOCKTYPE_BIB:
+                        tgtmap = &bundle->bsl_data->bib_tgts;
+                        break;
+                    case BSL_SECBLOCKTYPE_BCB:
+                        tgtmap = &bundle->bsl_data->bcb_tgts;
+                        break;
+
+                        // GCOV_EXCL_START
+                    default:
+                        // only security here
+                        BSL_LOG_ERR("Invalid secop service");
+                        continue;
+                        // GCOV_EXCL_STOP
+                }
+
+                const BSLB_AsbPtrSet_t *found_list = BSLB_AsbPtrSetMap_cget(*tgtmap, sec_oper->target_block_num);
+                if (!found_list)
+                {
+                    BSL_LOG_ERR("No secop found targeting block number %" PRIu64, sec_oper->target_block_num);
+                    secop_invalid_count++;
+                    continue;
+                }
+                else
+                {
+                    const BSL_AbsSecBlock_t *found_asb = NULL;
+
+                    BSLB_AsbPtrSet_it_t list_it;
+                    for (BSLB_AsbPtrSet_it(list_it, *found_list); !BSLB_AsbPtrSet_end_p(list_it);
+                         BSLB_AsbPtrSet_next(list_it))
+                    {
+                        BSL_AbsSecBlockPtr_t *const *asb_ptr = BSLB_AsbPtrSet_cref(list_it);
+                        // ASB itself
+                        const BSL_AbsSecBlock_t *asb = BSL_AbsSecBlockPtr_cref(*asb_ptr);
+
+                        if (asb->sec_context_id == sec_oper->context_id)
+                        {
+                            found_asb = asb;
+                            break;
+                        }
+                    }
+
+                    if (found_asb)
+                    {
+                        BSL_LOG_DEBUG("Found secop in block number %" PRIu64, found_asb->sec_block_num);
+                        sec_oper->sec_block_num = found_asb->sec_block_num;
+                    }
+                    else
+                    {
+                        BSL_LOG_ERR("No secop found targeting block number %" PRIu64 " with context %" PRId64,
+                                    sec_oper->target_block_num, sec_oper->context_id);
+                        secop_invalid_count++;
+                        continue;
+                    }
+                }
+            }
+            else // role == BSL_SECROLE_SOURCE
+            {
+                // Cannot add BIB if BIB already targets
+                if (sec_oper->_service_type == BSL_SECBLOCKTYPE_BIB
+                    && BSLB_AsbPtrSetMap_cget(bundle->bsl_data->bib_tgts, sec_oper->target_block_num))
+                {
+                    // Non-blocking warning, for now
+                    BSL_LOG_WARNING("Cannot add BIB to target %" PRIu64 " that is already targeted by an existing BIB",
+                                    sec_oper->target_block_num);
+                }
+
+                // Cannot add BIB or BCB if BCB alredy targets
+                if (BSLB_AsbPtrSetMap_cget(bundle->bsl_data->bcb_tgts, sec_oper->target_block_num))
+                {
+                    BSL_LOG_ERR("Cannot add service to target %" PRIu64 " that is already targeted by an existing BCB",
+                                sec_oper->target_block_num);
+                    secop_invalid_count++;
+                    continue;
+                }
+
+                // Cannot add BIB or BCB to fragmented bundle
+                BSL_PrimaryBlock_t primary_block;
+                BSL_PrimaryBlock_Init(&primary_block);
+                if (BSL_SUCCESS != BSL_BundleCtx_GetBundleMetadata(bundle, &primary_block))
+                {
+                    BSL_LOG_ERR("Cannot get bundle primary block");
+                    BSL_PrimaryBlock_deinit(&primary_block);
+                    return BSL_ERR_HOST_CALLBACK_FAILED;
+                }
+
+                if (0 != (primary_block.field_flags & BSL_BUNDLE_IS_FRAGMENT))
+                {
+                    BSL_LOG_ERR("Cannot add BIB or BCB to fragmented bundle");
+                    secop_invalid_count++;
+                }
+                BSL_PrimaryBlock_deinit(&primary_block);
+            }
+
+            // Validate sec oper against common RFC9172 constraints
+            if (!Validate_RFC9172_Constraints_SecOper(bundle, sec_oper))
+            {
+                secop_invalid_count++;
+            }
+
+            // context-specific validation
+            const BSL_SecCtxDesc_t *sec_ctx = BSL_SecCtxDict_cget(lib->sc_reg, sec_oper->context_id);
             if (sec_ctx == NULL)
             {
                 BSL_LOG_ERR("No security context validator registered for context ID %" PRId64, sec_oper->context_id);
@@ -598,7 +860,8 @@ int BSL_SecCtx_ValidatePolicyActionSet(BSL_LibCtx_t *lib, BSL_BundleRef_t *bundl
             }
         }
 
-        action->validated = (0 == secop_invalid_count);
+        action->validation_state =
+            (0 == secop_invalid_count) ? BSL_ACTION_VALIDATION_SUCCESS : BSL_ACTION_VALIDATION_FAILURE;
     }
 
     // Diagnostics about validated operations
@@ -612,7 +875,7 @@ int BSL_SecCtx_ValidatePolicyActionSet(BSL_LibCtx_t *lib, BSL_BundleRef_t *bundl
         {
             const BSL_SecurityAction_t *act = BSL_SecActionList_cref(act_it);
             BSL_LOG_DEBUG("  Action from policy provider ID: % " PRIu64, act->pp_id);
-            BSL_LOG_DEBUG("    Fully validated: %d", act->validated);
+            BSL_LOG_DEBUG("    Fully validated: %d", BSL_SecurityAction_Validated(act));
             BSL_LOG_DEBUG("    Operations count: %zu", BSL_SecOperList_size(act->sec_op_list));
 
             BSL_SecOperList_it_t op_it;

@@ -92,14 +92,19 @@ static int BSLP_GetNumberInt(const json_t *value, int64_t *as_int)
  */
 static int BSLP_GetBytesHex(const json_t *value, BSL_Data_t *as_bytes)
 {
-    const char *val_ptr = json_string_value(value);
-    size_t      val_len = json_string_length(value);
-    if (strncasecmp(val_ptr, "0x", 2) == 0)
+    const char *text_ptr = json_string_value(value);
+    if (!text_ptr)
     {
-        val_ptr += 2;
-        val_len -= 2;
+        BSL_LOG_ERR("Invalid option value type, expected text");
+        return BSL_ERR_POLICY_CONFIG;
     }
-    return BSL_TextUtil_Base16_Decode(as_bytes, val_ptr, val_len);
+    size_t text_len = json_string_length(value);
+    if (strncasecmp(text_ptr, "0x", 2) == 0)
+    {
+        text_ptr += 2;
+        text_len -= 2;
+    }
+    return BSL_TextUtil_Base16_Decode(as_bytes, text_ptr, text_len);
 }
 
 /** Read a JSON value as a boolean, either directly or from text.
@@ -111,8 +116,9 @@ static int BSLP_GetBoolean(const json_t *value, bool *as_bool)
     if (json_is_boolean(value))
     {
         *as_bool = json_is_true(value);
+        return BSL_SUCCESS;
     }
-    if (json_is_integer(value))
+    else if (json_is_integer(value))
     {
         *as_bool = (json_integer_value(value) != 0);
         return BSL_SUCCESS;
@@ -162,7 +168,14 @@ static int BSLP_PolicyOptions_SC1(BSLB_VariantPtrMap_t options, const char *id_s
         BSL_Variant_t *opt = BSLP_OptionAddOrErase(options, BSLX_BIB_OPT_KEY_ID, value);
         if (opt)
         {
-            BSL_Variant_SetTextstr(opt, json_string_value(value));
+            const char *text_ptr = json_string_value(value);
+            if (!text_ptr)
+            {
+                BSL_LOG_ERR("Invalid option value type, expected text");
+                return BSL_ERR_POLICY_CONFIG;
+            }
+            BSL_Variant_SetTextstr(opt, text_ptr);
+            BSL_LOG_DEBUG("     %s: %s", id_str, text_ptr);
         }
     }
     else if (0 == strcmp(id_str, "sha_variant"))
@@ -176,6 +189,7 @@ static int BSLP_PolicyOptions_SC1(BSLB_VariantPtrMap_t options, const char *id_s
                 return BSL_ERR_POLICY_CONFIG;
             }
             BSL_Variant_SetInt64(opt, as_int);
+            BSL_LOG_DEBUG("     %s: %" PRId64, id_str, as_int);
         }
     }
     else if (0 == strcmp(id_str, "scope_flags"))
@@ -189,6 +203,7 @@ static int BSLP_PolicyOptions_SC1(BSLB_VariantPtrMap_t options, const char *id_s
                 return BSL_ERR_POLICY_CONFIG;
             }
             BSL_Variant_SetInt64(opt, as_int);
+            BSL_LOG_DEBUG("     %s: %" PRId64, id_str, as_int);
         }
     }
     else if (0 == strcmp(id_str, "key_wrap"))
@@ -202,6 +217,7 @@ static int BSLP_PolicyOptions_SC1(BSLB_VariantPtrMap_t options, const char *id_s
                 return BSL_ERR_POLICY_CONFIG;
             }
             BSL_Variant_SetInt64(opt, (int64_t)as_bool);
+            BSL_LOG_DEBUG("     %s: %" PRId64, id_str, (int64_t)as_bool);
         }
     }
     else
@@ -222,7 +238,14 @@ static int BSLP_PolicyOptions_SC2(BSLB_VariantPtrMap_t options, const char *id_s
         BSL_Variant_t *opt = BSLP_OptionAddOrErase(options, BSLX_BCB_OPT_KEY_ID, value);
         if (opt)
         {
-            BSL_Variant_SetTextstr(opt, json_string_value(value));
+            const char *text_ptr = json_string_value(value);
+            if (!text_ptr)
+            {
+                BSL_LOG_ERR("Invalid option value type, expected text");
+                return BSL_ERR_POLICY_CONFIG;
+            }
+            BSL_Variant_SetTextstr(opt, text_ptr);
+            BSL_LOG_DEBUG("     %s: %s", id_str, text_ptr);
         }
     }
     else if (0 == strcmp(id_str, "aes_variant"))
@@ -236,6 +259,7 @@ static int BSLP_PolicyOptions_SC2(BSLB_VariantPtrMap_t options, const char *id_s
                 return BSL_ERR_POLICY_CONFIG;
             }
             BSL_Variant_SetInt64(opt, as_int);
+            BSL_LOG_DEBUG("     %s: %" PRId64, id_str, as_int);
         }
     }
     else if (0 == strcmp(id_str, "aad_scope"))
@@ -249,6 +273,7 @@ static int BSLP_PolicyOptions_SC2(BSLB_VariantPtrMap_t options, const char *id_s
                 return BSL_ERR_POLICY_CONFIG;
             }
             BSL_Variant_SetInt64(opt, as_int);
+            BSL_LOG_DEBUG("     %s: %" PRId64, id_str, as_int);
         }
     }
     else if (0 == strcmp(id_str, "key_wrap"))
@@ -262,6 +287,7 @@ static int BSLP_PolicyOptions_SC2(BSLB_VariantPtrMap_t options, const char *id_s
                 return BSL_ERR_POLICY_CONFIG;
             }
             BSL_Variant_SetInt64(opt, (int64_t)as_bool);
+            BSL_LOG_DEBUG("     %s: %" PRId64, id_str, (int64_t)as_bool);
         }
     }
     else
@@ -272,6 +298,58 @@ static int BSLP_PolicyOptions_SC2(BSLB_VariantPtrMap_t options, const char *id_s
     return BSL_SUCCESS;
 }
 
+/** Security values that must agree among rules with the same correlation ID. */
+typedef struct
+{
+    int64_t            sec_ctx_id;
+    BSL_SecBlockType_e sec_block_type;
+} BSLP_Correlation_t;
+
+/** @struct BSLP_CorrelationMap_t
+ *  Map correlation ID to rule values to validate at parsing
+ */
+// NOLINTBEGIN
+/// @cond Doxygen_Suppress
+// GCOV_EXCL_START
+M_BPTREE_DEF2(BSLP_CorrelationMap, 4, int64_t, M_BASIC_OPLIST, BSLP_Correlation_t, M_POD_OPLIST)
+// GCOV_EXCL_STOP
+/// @endcond
+// NOLINTEND
+
+/**
+ * Check that all rules with the same correlation ID use the same security
+ * context ID and security block type.
+ */
+static int BSLP_CheckCorrelation(BSLP_CorrelationMap_t correlations, int64_t correlation_id, int64_t rule_id,
+                                 int64_t sec_ctx_id, BSL_SecBlockType_e sec_block_type)
+{
+    if (correlation_id == 0)
+    {
+        return BSL_SUCCESS;
+    }
+
+    const BSLP_Correlation_t *first = BSLP_CorrelationMap_get(correlations, correlation_id);
+
+    if (!first)
+    {
+        const BSLP_Correlation_t correlation = {
+            .sec_ctx_id     = sec_ctx_id,
+            .sec_block_type = sec_block_type,
+        };
+
+        BSLP_CorrelationMap_set_at(correlations, correlation_id, correlation);
+    }
+    else if ((first->sec_ctx_id != sec_ctx_id) || (first->sec_block_type != sec_block_type))
+    {
+        BSL_LOG_ERR("Policy rule %" PRId64 " uses correlation ID %" PRId64 ", but has unexpected parameters", rule_id,
+                    correlation_id);
+
+        return BSL_ERR_POLICY_CONFIG;
+    }
+
+    return BSL_SUCCESS;
+}
+
 /** Convert one JSON option for security context ID 3 into the policy map.
  * The caller supplies the option name and JSON value; null removes an option.
  * Validate key IDs and AAD scope entries before storing their typed values.
@@ -279,18 +357,36 @@ static int BSLP_PolicyOptions_SC2(BSLB_VariantPtrMap_t options, const char *id_s
  */
 static int BSLP_PolicyOptions_SC3(BSLB_VariantPtrMap_t options, const char *id_str, json_t *value) // NOSONAR
 {
-    if (0 == strcmp(id_str, "key_id"))
+    if (0 == strcmp(id_str, "key_name"))
     {
         BSL_Variant_t *opt = BSLP_OptionAddOrErase(options, BSLX_COSESC_OPTION_KEY_ID, value);
         if (opt)
         {
-            const char *val_str = json_string_value(value);
-            if (!val_str)
+            const char *text_ptr = json_string_value(value);
+            if (!text_ptr)
+            {
+                BSL_LOG_ERR("Invalid option value type, expected text");
+                return BSL_ERR_POLICY_CONFIG;
+            }
+            // Key ID as UTF-8 bytes excluding null terminator
+            BSL_Data_t as_bytes = BSL_DATA_INIT_VIEW_CSTR(text_ptr);
+            BSL_Variant_SetBytestr(opt, as_bytes);
+            BSL_Data_Deinit(&as_bytes);
+        }
+    }
+    else if (0 == strcasecmp(id_str, "key_id"))
+    {
+        BSL_Variant_t *opt = BSLP_OptionAddOrErase(options, BSLX_COSESC_OPTION_KEY_ID, value);
+        if (opt)
+        {
+            BSL_Data_t as_bytes;
+            BSL_Data_Init(&as_bytes);
+            if (BSLP_GetBytesHex(value, &as_bytes))
             {
                 return BSL_ERR_POLICY_CONFIG;
             }
-            BSL_Data_t as_bytes = BSL_DATA_INIT_VIEW_CSTR(val_str);
             BSL_Variant_SetBytestr(opt, as_bytes);
+            BSL_Data_Deinit(&as_bytes);
         }
     }
     else if (0 == strcasecmp(id_str, "target_alg"))
@@ -320,7 +416,7 @@ static int BSLP_PolicyOptions_SC3(BSLB_VariantPtrMap_t options, const char *id_s
 
             const size_t                 scope_count = json_object_size(value);
             BSLX_CoseSc_AadScope_Item_t *scope       = BSL_calloc(scope_count, sizeof(BSLX_CoseSc_AadScope_Item_t));
-            for (size_t item_ix = 0; val_it; ++item_ix)
+            for (size_t item_ix = 0; val_it; ++item_ix, val_it = json_object_iter_next(value, val_it))
             {
                 int64_t blk_num;
                 /* jansson <= 2.13 does not provide json_object_iter_key_len().
@@ -343,8 +439,6 @@ static int BSLP_PolicyOptions_SC3(BSLB_VariantPtrMap_t options, const char *id_s
 
                 BSL_LOG_DEBUG("AAD Scope for block %" PRId64 " has flags 0x%" PRIx64, blk_num, aad_flags);
                 scope[item_ix] = (BSLX_CoseSc_AadScope_Item_t) { .key = blk_num, .flags = aad_flags };
-
-                val_it = json_object_iter_next(value, val_it);
             }
 
             BSLX_CoseSc_SetAadScope(opt, scope, scope_count);
@@ -420,6 +514,19 @@ static int BSLP_PolicyOptions_SC3(BSLB_VariantPtrMap_t options, const char *id_s
             BSL_Variant_SetInt64(opt, as_int);
         }
     }
+    else if (0 == strcasecmp(id_str, "sign_deterministic"))
+    {
+        BSL_Variant_t *opt = BSLP_OptionAddOrErase(options, BSLX_COSESC_OPTION_SIGN_DETERMINISTIC, value);
+        if (opt)
+        {
+            bool as_bool;
+            if (BSLP_GetBoolean(value, &as_bool))
+            {
+                return BSL_ERR_POLICY_CONFIG;
+            }
+            BSL_Variant_SetInt64(opt, (int64_t)as_bool);
+        }
+    }
     else
     {
         BSL_LOG_ERR("INVALID PARAM KEY %s FOR SC ID 3", id_str);
@@ -428,12 +535,43 @@ static int BSLP_PolicyOptions_SC3(BSLB_VariantPtrMap_t options, const char *id_s
     return BSL_SUCCESS;
 }
 
-static int BSLP_PolicyParser_ReadOneRule(BSLP_PolicyProvider_t *policy, const json_t *policy_rule_elm)
+static int BSLP_PolicyParser_GetLoc(BSL_PolicyLocation_e *loc, const char *text)
 {
-    const char          *src_str;
-    const char          *dest_str;
-    const char          *sec_src_str;
-    const char          *rule_id_str;
+    ASSERT_ARG_NONNULL(loc);
+    CHK_ARG_NONNULL(text);
+
+    if (0 == strcmp(text, "appin"))
+    {
+        *loc = BSL_POLICYLOCATION_APPIN;
+    }
+    else if (0 == strcmp(text, "appout"))
+    {
+        *loc = BSL_POLICYLOCATION_APPOUT;
+    }
+    else if (0 == strcmp(text, "clin"))
+    {
+        *loc = BSL_POLICYLOCATION_CLIN;
+    }
+    else if (0 == strcmp(text, "clout"))
+    {
+        *loc = BSL_POLICYLOCATION_CLOUT;
+    }
+    else
+    {
+        return BSL_ERR_POLICY_CONFIG;
+    }
+    return BSL_SUCCESS;
+}
+
+static int BSLP_PolicyParser_ReadOneRule(BSLP_PolicyProvider_t *policy, const json_t *policy_rule_elm,
+                                         BSLP_CorrelationMap_t correlation_map)
+{
+    int64_t              rule_id_int      = 0;
+    int64_t              rule_correlation = 0;
+    const char          *src_str          = NULL;
+    const char          *dest_str         = NULL;
+    const char          *sec_src_str      = NULL;
+    const char          *desc_text        = NULL;
     BSL_SecBlockType_e   sec_block_type;
     int64_t              sec_ctx_id;
     BSL_SecRole_e        sec_role;
@@ -473,8 +611,16 @@ static int BSLP_PolicyParser_ReadOneRule(BSLP_PolicyProvider_t *policy, const js
             BSL_LOG_ERR("No rule ID ");
             return BSL_ERR_POLICY_CONFIG;
         }
-        rule_id_str = json_string_value(rule_id);
-        BSL_LOG_DEBUG("     rule_id: %s", rule_id_str);
+        if (BSLP_GetNumberInt(rule_id, &rule_id_int))
+        {
+            BSL_LOG_ERR("Invalid rule_id attribute");
+            return BSL_ERR_POLICY_CONFIG;
+        }
+        BSL_LOG_DEBUG("     rule_id: %" PRId64, rule_id_int);
+
+        const json_t *desc = json_object_get(filter, "desc");
+        // no validation of desc
+        desc_text = desc ? json_string_value(desc) : NULL;
 
         // get sec role
         const json_t *role = json_object_get(filter, "role");
@@ -484,18 +630,22 @@ static int BSLP_PolicyParser_ReadOneRule(BSLP_PolicyProvider_t *policy, const js
             return BSL_ERR_POLICY_CONFIG;
         }
         const char *role_str = json_string_value(role);
-        BSL_LOG_DEBUG("     role   : %s", role_str);
-
         // check for valid sec role
+        if (!role_str)
+        {
+            BSL_LOG_ERR("Invalid role type, expected text");
+            return BSL_ERR_POLICY_CONFIG;
+        }
+        BSL_LOG_DEBUG("     role   : %s", role_str);
         if (0 == strcmp(role_str, "s"))
         {
             sec_role = BSL_SECROLE_SOURCE;
         }
-        else if (0 == strcmp(role_str, "v"))
+        else if ((0 == strcmp(role_str, "v")) || (0 == strcmp(role_str, "verifier")))
         {
             sec_role = BSL_SECROLE_VERIFIER;
         }
-        else if (0 == strcmp(role_str, "a"))
+        else if ((0 == strcmp(role_str, "a")) || (0 == strcmp(role_str, "acceptor")))
         {
             sec_role = BSL_SECROLE_ACCEPTOR;
         }
@@ -509,40 +659,60 @@ static int BSLP_PolicyParser_ReadOneRule(BSLP_PolicyProvider_t *policy, const js
         if (src)
         {
             src_str = json_string_value(src);
-            BSL_LOG_DEBUG("     src    : %s", src_str);
+            if (!src_str)
+            {
+                BSL_LOG_ERR("Invalid src type, expected text");
+                return BSL_ERR_POLICY_CONFIG;
+            }
         }
         else
         {
             src_str = "*:**";
         }
+        BSL_LOG_DEBUG("     src    : %s", src_str);
 
         const json_t *dest = json_object_get(filter, "dest");
         if (dest)
         {
             dest_str = json_string_value(dest);
-            BSL_LOG_DEBUG("     dest    : %s", dest_str);
+            if (!dest_str)
+            {
+                BSL_LOG_ERR("Invalid dest type, expected text");
+                return BSL_ERR_POLICY_CONFIG;
+            }
         }
         else
         {
             dest_str = "*:**";
         }
+        BSL_LOG_DEBUG("     dest    : %s", dest_str);
 
         const json_t *sec_src = json_object_get(filter, "sec_src");
         if (sec_src)
         {
             sec_src_str = json_string_value(sec_src);
-            BSL_LOG_DEBUG("     sec_src    : %s", sec_src_str);
+            if (!sec_src_str)
+            {
+                BSL_LOG_ERR("Invalid sec_src type, expected text");
+                return BSL_ERR_POLICY_CONFIG;
+            }
         }
         else
         {
             sec_src_str = "*:**";
         }
+        BSL_LOG_DEBUG("     sec_src    : %s", sec_src_str);
 
         // check tgt (target block type)
         const json_t *tgt = json_object_get(filter, "tgt");
         if (!tgt)
         {
             BSL_LOG_ERR("No tgt");
+            return BSL_ERR_POLICY_CONFIG;
+        }
+        if (!json_is_integer(tgt))
+        {
+            BSL_LOG_ERR("Invalid tgt type, expected integer");
             return BSL_ERR_POLICY_CONFIG;
         }
         const json_int_t tgt_l = json_integer_value(tgt);
@@ -562,38 +732,12 @@ static int BSLP_PolicyParser_ReadOneRule(BSLP_PolicyProvider_t *policy, const js
             return BSL_ERR_POLICY_CONFIG;
         }
         const char *loc_str = json_string_value(loc);
-        BSL_LOG_DEBUG("     loc    : %s", loc_str);
-
-        if (0 == strcmp(loc_str, "appin"))
-        {
-            policy_loc_enum = BSL_POLICYLOCATION_APPIN;
-        }
-        else if (0 == strcmp(loc_str, "appout"))
-        {
-            policy_loc_enum = BSL_POLICYLOCATION_APPOUT;
-        }
-        else if (0 == strcmp(loc_str, "clin"))
-        {
-            policy_loc_enum = BSL_POLICYLOCATION_CLIN;
-        }
-        else if (0 == strcmp(loc_str, "clout"))
-        {
-            policy_loc_enum = BSL_POLICYLOCATION_CLOUT;
-        }
-        else
+        if (BSL_SUCCESS != BSLP_PolicyParser_GetLoc(&policy_loc_enum, loc_str))
         {
             BSL_LOG_ERR("INVALID POLICY LOCATION %s", loc_str);
             return BSL_ERR_POLICY_CONFIG;
         }
-
-        const json_t *sc_id = json_object_get(filter, "sc_id");
-        if (!sc_id || !json_is_integer(sc_id))
-        {
-            BSL_LOG_DEBUG("NO SEC CTX ID");
-            return BSL_ERR_POLICY_CONFIG;
-        }
-        const json_int_t sc_id_l = json_integer_value(sc_id);
-        BSL_LOG_DEBUG("     sc_id    : %" JSON_INTEGER_FORMAT, sc_id_l);
+        BSL_LOG_DEBUG("     loc    : %s", loc_str);
     }
 
     // es_ref
@@ -605,29 +749,52 @@ static int BSLP_PolicyParser_ReadOneRule(BSLP_PolicyProvider_t *policy, const js
 
     // policy_action_on_fail
     const json_t *policy_action_on_fail = json_object_get(policyrule, "policy_action_on_fail");
-    if (!policy_action_on_fail || !json_is_string(policy_action_on_fail))
+    if (!policy_action_on_fail)
     {
-        BSL_LOG_ERR("NO POLICY ACTION");
-        return BSL_ERR_POLICY_CONFIG;
-    }
-
-    const char *policy_act_str = json_string_value(policy_action_on_fail);
-    if (0 == strcmp(policy_act_str, "delete_bundle"))
-    {
-        policy_action_enum = BSL_POLICYACTION_DROP_BUNDLE;
-    }
-    else if (0 == strcmp(policy_act_str, "drop_block"))
-    {
-        policy_action_enum = BSL_POLICYACTION_DROP_BLOCK;
-    }
-    else if (0 == strcmp(policy_act_str, "nothing"))
-    {
+        BSL_LOG_INFO("No policy_action_on_fail, default to: nothing");
         policy_action_enum = BSL_POLICYACTION_NOTHING;
     }
     else
     {
-        BSL_LOG_ERR("INVALID POLICY ACTION ENUM %s", policy_act_str);
-        return BSL_ERR_POLICY_CONFIG;
+        const char *policy_act_str = json_string_value(policy_action_on_fail);
+        if (!policy_act_str)
+        {
+            BSL_LOG_ERR("Invalid policy_action_on_fail type, expected text");
+            return BSL_ERR_POLICY_CONFIG;
+        }
+        else if (0 == strcmp(policy_act_str, "delete_bundle"))
+        {
+            policy_action_enum = BSL_POLICYACTION_DROP_BUNDLE;
+        }
+        else if (0 == strcmp(policy_act_str, "drop_block"))
+        {
+            policy_action_enum = BSL_POLICYACTION_DROP_BLOCK;
+        }
+        else if (0 == strcmp(policy_act_str, "nothing"))
+        {
+            policy_action_enum = BSL_POLICYACTION_NOTHING;
+        }
+        else
+        {
+            BSL_LOG_ERR("INVALID POLICY ACTION ENUM %s", policy_act_str);
+            return BSL_ERR_POLICY_CONFIG;
+        }
+    }
+
+    const json_t *correlation_id = json_object_get(policyrule, "correlation");
+    if (!correlation_id)
+    {
+        BSL_LOG_DEBUG("No correlation ID, default to no correlation");
+        rule_correlation = 0;
+    }
+    else
+    {
+        if (BSLP_GetNumberInt(correlation_id, &rule_correlation) || rule_correlation <= 0)
+        {
+            BSL_LOG_ERR("Invalid rule correlation attribute");
+            return BSL_ERR_POLICY_CONFIG;
+        }
+        BSL_LOG_DEBUG("rule_correlation: %" PRId64, rule_correlation);
     }
 
     BSLB_VariantPtrMap_t options;
@@ -635,7 +802,7 @@ static int BSLP_PolicyParser_ReadOneRule(BSLP_PolicyProvider_t *policy, const js
 
     // spec attr
     const json_t *spec = json_object_get(policyrule, "spec");
-    if (!spec && !json_is_object(spec))
+    if (!spec || !json_is_object(spec))
     {
         BSL_LOG_ERR("Invalid spec attribute");
         BSLB_VariantPtrMap_clear(options);
@@ -647,6 +814,11 @@ static int BSLP_PolicyParser_ReadOneRule(BSLP_PolicyProvider_t *policy, const js
 
         const json_t *svc     = json_object_get(spec, "svc");
         const char   *svc_str = json_string_value(svc);
+        if (!svc_str)
+        {
+            BSL_LOG_ERR("Invalid svc value type, expected text");
+            return BSL_ERR_POLICY_CONFIG;
+        }
         BSL_LOG_DEBUG("     svc: %s", svc_str);
         if ((strcmp(svc_str, "bib") == 0) || (strcmp(svc_str, "bib-integrity") == 0))
         {
@@ -664,7 +836,17 @@ static int BSLP_PolicyParser_ReadOneRule(BSLP_PolicyProvider_t *policy, const js
         }
 
         // check sec ctx id
-        const json_t    *sc_id   = json_object_get(spec, "sc_id");
+        const json_t *sc_id = json_object_get(spec, "sc_id");
+        if (!sc_id)
+        {
+            BSL_LOG_DEBUG("NO SEC CTX ID");
+            return BSL_ERR_POLICY_CONFIG;
+        }
+        if (!json_is_integer(sc_id))
+        {
+            BSL_LOG_ERR("Invalid sc_id type, expected integer");
+            return BSL_ERR_POLICY_CONFIG;
+        }
         const json_int_t sc_id_l = json_integer_value(sc_id);
         BSL_LOG_DEBUG("     sc_id: %" JSON_INTEGER_FORMAT, sc_id_l);
         sec_ctx_id = (int64_t)sc_id_l;
@@ -723,7 +905,7 @@ static int BSLP_PolicyParser_ReadOneRule(BSLP_PolicyProvider_t *policy, const js
                 const json_t *id = json_object_get(entry, "id");
                 if (!id || !json_is_string(id))
                 {
-                    BSL_LOG_ERR("Missing sc_params item id");
+                    BSL_LOG_ERR("Missing or invalid sc_params item id");
                     BSLB_VariantPtrMap_clear(options);
                     return BSL_ERR_POLICY_CONFIG;
                 }
@@ -736,8 +918,6 @@ static int BSLP_PolicyParser_ReadOneRule(BSLP_PolicyProvider_t *policy, const js
                     BSLB_VariantPtrMap_clear(options);
                     return BSL_ERR_POLICY_CONFIG;
                 }
-                const char *value_str = json_string_value(value);
-                BSL_LOG_DEBUG("         - id: %s, value: %s", id_str, value_str);
 
                 int res = handler(options, id_str, value);
                 if (BSL_SUCCESS != res)
@@ -756,12 +936,33 @@ static int BSLP_PolicyParser_ReadOneRule(BSLP_PolicyProvider_t *policy, const js
         }
     }
 
+    if (rule_correlation > 0)
+    {
+        if (sec_role != BSL_SECROLE_SOURCE)
+        {
+            BSL_LOG_WARNING(
+                "WARNING: Correlation non-zero for non-source role policy rule; Will have no effect on processing.");
+        }
+
+        int res = BSLP_CheckCorrelation(correlation_map, rule_correlation, rule_id_int, sec_ctx_id, sec_block_type);
+        if (res != BSL_SUCCESS)
+        {
+            BSLB_VariantPtrMap_clear(options);
+            return res;
+        }
+    }
+
     BSLP_PolicyPredicate_t predicate;
     BSLP_PolicyPredicate_InitFrom(&predicate, policy_loc_enum, src_str, sec_src_str, dest_str);
 
     BSLP_PolicyRule_t rule;
-    BSLP_PolicyRule_InitFrom(&rule, rule_id_str, sec_ctx_id, sec_role, sec_block_type, target_block_type,
+    BSLP_PolicyRule_InitFrom(&rule, rule_id_int, desc_text, sec_ctx_id, sec_role, sec_block_type, target_block_type,
                              policy_action_enum);
+
+    if (rule_correlation > 0)
+    {
+        BSLP_PolicyRule_SetCorrelation(&rule, (uint64_t)rule_correlation);
+    }
 
     // move options into rule
     BSLB_VariantPtrMap_it_t opt_it;
@@ -769,13 +970,31 @@ static int BSLP_PolicyParser_ReadOneRule(BSLP_PolicyProvider_t *policy, const js
     {
         const BSLB_VariantPtrMap_subtype_ct *opt_pair = BSLB_VariantPtrMap_ref(opt_it);
 
-        BSL_Variant_Set(BSLP_PolicyRule_AddOption(&rule, *(opt_pair->key_ptr)),
-                        BSLB_VariantPtr_ref(*(opt_pair->value_ptr)));
+        BSL_Variant_Move(BSLP_PolicyRule_AddOption(&rule, *(opt_pair->key_ptr)),
+                         BSLB_VariantPtr_ref(*(opt_pair->value_ptr)));
     }
 
-    BSLP_PolicyProvider_AddRule(policy, &rule, &predicate);
+    int res;
+    if (BSLP_PolicyProvider_GetRuleById(policy, rule_id_int) != NULL)
+    {
+        BSL_LOG_WARNING("Replacing existing policy rule with ID %" PRId64, rule_id_int);
+        res = BSLP_PolicyProvider_ReplaceRuleById(policy, rule_id_int, &rule, &predicate);
+    }
+    else
+    {
+        res = BSLP_PolicyProvider_AddRule(policy, &rule, &predicate);
+    }
+
+    // GCOV_EXCL_START
+    if (res != BSL_SUCCESS)
+    {
+        BSLP_PolicyRule_Deinit(&rule);
+        BSLP_PolicyPredicate_Deinit(&predicate);
+    }
+    // GCOV_EXCL_STOP
+
     BSLB_VariantPtrMap_clear(options);
-    return BSL_SUCCESS;
+    return res;
 }
 
 int BSLP_PolicyParser_LoadFile(const char *file_path, BSLP_PolicyProvider_t *policy)
@@ -800,8 +1019,11 @@ int BSLP_PolicyParser_LoadFd(int infd, BSLP_PolicyProvider_t *policy)
     CHK_ARG_EXPR(infd >= 0);
     CHK_ARG_NONNULL(policy);
 
-    json_error_t err;
+    // non-zero if loading failed
+    size_t failures = 0;
 
+    json_error_t err;
+    // read document at once, parse content
     json_t *root = json_loadfd(infd, 0, &err);
     if (!root)
     {
@@ -813,22 +1035,76 @@ int BSLP_PolicyParser_LoadFd(int infd, BSLP_PolicyProvider_t *policy)
     const json_t *policyrule_set = json_object_get(root, "policyrule_set");
     if (!policyrule_set || !json_is_array(policyrule_set))
     {
-        BSL_LOG_ERR("Missing policyrule set ");
-        json_decref(root);
-        return BSL_ERR_POLICY_CONFIG;
+        BSL_LOG_ERR("Missing policyrule set");
+        ++failures;
+    }
+    else
+    {
+        // Keep map of correlation ID to required like params to compare as we parse
+        BSLP_CorrelationMap_t correlation_map;
+        BSLP_CorrelationMap_init(correlation_map);
+
+        const size_t policy_rule_ct = json_array_size(policyrule_set);
+        BSL_LOG_DEBUG(" got (%zu) policyrules:", policy_rule_ct);
+        for (size_t policy_rule_idx = 0; policy_rule_idx < policy_rule_ct; ++policy_rule_idx)
+        {
+            const json_t *policy_rule_elm = json_array_get(policyrule_set, policy_rule_idx);
+
+            int res = BSLP_PolicyParser_ReadOneRule(policy, policy_rule_elm, correlation_map);
+            if (BSL_SUCCESS != res)
+            {
+                ++failures;
+            }
+        }
+
+        BSLP_CorrelationMap_clear(correlation_map);
     }
 
-    const size_t policy_rule_ct = json_array_size(policyrule_set);
-    BSL_LOG_DEBUG(" got (%zu) policyrules:", policy_rule_ct);
-    size_t failures = 0;
-    for (size_t policy_rule_idx = 0; policy_rule_idx < policy_rule_ct; ++policy_rule_idx)
+    json_t *norule_action = json_object_get(root, "policy_action_no_rules");
+    if (norule_action)
     {
-        const json_t *policy_rule_elm = json_array_get(policyrule_set, policy_rule_idx);
-
-        int res = BSLP_PolicyParser_ReadOneRule(policy, policy_rule_elm);
-        if (BSL_SUCCESS != res)
+        if (!json_is_object(norule_action))
         {
+            BSL_LOG_ERR("Invalid policy_action_no_rules type, expected object");
             ++failures;
+        }
+        else
+        {
+            for (void *val_it = json_object_iter(norule_action); val_it;
+                 val_it       = json_object_iter_next(norule_action, val_it))
+            {
+                const char   *loc_str = json_object_iter_key(val_it);
+                const json_t *value   = json_object_iter_value(val_it);
+
+                BSL_PolicyLocation_e policy_loc_enum;
+                if (BSL_SUCCESS != BSLP_PolicyParser_GetLoc(&policy_loc_enum, loc_str))
+                {
+                    BSL_LOG_ERR("Invalid norule_action key, expected location");
+                    return BSL_ERR_POLICY_CONFIG;
+                }
+
+                BSL_PolicyAction_e policy_action_enum;
+                const char        *policy_act_str = json_string_value(value);
+                if (!policy_act_str)
+                {
+                    BSL_LOG_ERR("Invalid norule_action value, expected text");
+                    return BSL_ERR_POLICY_CONFIG;
+                }
+                else if (0 == strcmp(policy_act_str, "delete_bundle"))
+                {
+                    policy_action_enum = BSL_POLICYACTION_DROP_BUNDLE;
+                }
+                else if (0 == strcmp(policy_act_str, "nothing"))
+                {
+                    policy_action_enum = BSL_POLICYACTION_NOTHING;
+                }
+                else
+                {
+                    BSL_LOG_ERR("INVALID POLICY ACTION ENUM %s", policy_act_str);
+                    return BSL_ERR_POLICY_CONFIG;
+                }
+                BSLP_PolicyProvider_SetNoRuleAction(policy, policy_loc_enum, policy_action_enum);
+            }
         }
     }
 
@@ -862,6 +1138,11 @@ int BSLP_PolicyParser_LoadFd(int infd, BSLP_PolicyProvider_t *policy)
                     return BSL_ERR_POLICY_CONFIG;
                 }
                 const char *event_id_str = json_string_value(event_id);
+                if (!event_id_str)
+                {
+                    BSL_LOG_ERR("Invalid event_id type, expected text");
+                    return BSL_ERR_POLICY_CONFIG;
+                }
                 BSL_LOG_DEBUG("EVENT ID FOUND: %s", event_id_str);
 
                 const json_t *actions = json_object_get(entry, "actions");
@@ -895,10 +1176,10 @@ int BSLP_PolicyParser_LoadFd(int infd, BSLP_PolicyProvider_t *policy)
     return BSL_SUCCESS;
 }
 
-static void BSLP_RegisterPolicyFromBitstring(const BSLP_PolicyParser_BitstringConfig_t policy_bits,
-                                             BSLP_PolicyProvider_t *policy, BSLB_VariantPtrMap_t options)
+static int BSLP_RegisterPolicyFromBitstring(const uint64_t policy_bits, BSLP_PolicyProvider_t *policy,
+                                            BSLB_VariantPtrMap_t options)
 {
-    BSL_LOG_DEBUG("Interpreting policy: 0x%X", policy_bits);
+    BSL_LOG_DEBUG("Interpreting policy: 0x%" PRIx64, policy_bits);
 
     uint32_t sec_block_type     = policy_bits & 0x01;
     uint32_t policy_loc         = (policy_bits >> 1) & 0x01;
@@ -968,25 +1249,25 @@ static void BSLP_RegisterPolicyFromBitstring(const BSLP_PolicyParser_BitstringCo
     {
         sec_block_enum = BSL_SECBLOCKTYPE_BCB;
         sec_context    = 2;
-        BSL_LOG_DEBUG("Policy: 0x%X - BSL Security Block Type: BCB", policy_bits);
+        BSL_LOG_DEBUG("Policy: 0x%" PRIx64 " - BSL Security Block Type: BCB", policy_bits);
     }
     else
     {
         sec_block_enum = BSL_SECBLOCKTYPE_BIB;
         sec_context    = 1;
-        BSL_LOG_DEBUG("Policy: 0x%X - BSL Security Block Type: BIB", policy_bits);
+        BSL_LOG_DEBUG("Policy: 0x%" PRIx64 " - BSL Security Block Type: BIB", policy_bits);
     }
 
     BSL_PolicyLocation_e policy_loc_enum;
     if (policy_loc == 1)
     {
         policy_loc_enum = BSL_POLICYLOCATION_CLIN;
-        BSL_LOG_DEBUG("Policy: 0x%X - Policy Location: CLIN", policy_bits);
+        BSL_LOG_DEBUG("Policy: 0x%" PRIx64 " - Policy Location: CLIN", policy_bits);
     }
     else
     {
         policy_loc_enum = BSL_POLICYLOCATION_CLOUT;
-        BSL_LOG_DEBUG("Policy: 0x%X - Policy Location: CLOUT", policy_bits);
+        BSL_LOG_DEBUG("Policy: 0x%" PRIx64 " - Policy Location: CLOUT", policy_bits);
     }
 
     BSL_BundleBlockTypeCode_e bundle_block_enum;
@@ -994,22 +1275,22 @@ static void BSLP_RegisterPolicyFromBitstring(const BSLP_PolicyParser_BitstringCo
     {
         case 0:
             bundle_block_enum = BSL_BLOCK_TYPE_PRIMARY;
-            BSL_LOG_DEBUG("Policy: 0x%X - Bundle Block Type: PRIMARY", policy_bits);
+            BSL_LOG_DEBUG("Policy: 0x%" PRIx64 " - Bundle Block Type: PRIMARY", policy_bits);
             break;
         case 1:
             bundle_block_enum = BSL_BLOCK_TYPE_PAYLOAD;
-            BSL_LOG_DEBUG("Policy: 0x%X - Bundle Block Type: PAYLOAD", policy_bits);
+            BSL_LOG_DEBUG("Policy: 0x%" PRIx64 " - Bundle Block Type: PAYLOAD", policy_bits);
             break;
         case 2:
             bundle_block_enum = 192;
-            BSL_LOG_DEBUG("Policy: 0x%X - Bundle Block Type: PRIVATE (192)", policy_bits);
+            BSL_LOG_DEBUG("Policy: 0x%" PRIx64 " - Bundle Block Type: PRIVATE (192)", policy_bits);
             break;
         case 3:
             bundle_block_enum = BSL_BLOCK_TYPE_BUNDLE_AGE;
-            BSL_LOG_DEBUG("Policy: 0x%X - Bundle Block Type: BUNDLE AGE", policy_bits);
+            BSL_LOG_DEBUG("Policy: 0x%" PRIx64 " - Bundle Block Type: BUNDLE AGE", policy_bits);
             break;
         default:
-            return;
+            return BSL_ERR_POLICY_CONFIG;
     }
 
     BSL_PolicyAction_e policy_action_enum;
@@ -1017,19 +1298,19 @@ static void BSLP_RegisterPolicyFromBitstring(const BSLP_PolicyParser_BitstringCo
     {
         case 0:
             policy_action_enum = BSL_POLICYACTION_NOTHING;
-            BSL_LOG_DEBUG("Policy: 0x%X - Policy Acion: DO NOTHING", policy_bits);
+            BSL_LOG_DEBUG("Policy: 0x%" PRIx64 " - Policy Acion: DO NOTHING", policy_bits);
             break;
         case 1:
             policy_action_enum = BSL_POLICYACTION_DROP_BLOCK;
-            BSL_LOG_DEBUG("Policy: 0x%X - Policy Acion: DROP BLOCK", policy_bits);
+            BSL_LOG_DEBUG("Policy: 0x%" PRIx64 " - Policy Acion: DROP BLOCK", policy_bits);
             break;
         case 2:
             policy_action_enum = BSL_POLICYACTION_DROP_BUNDLE;
-            BSL_LOG_DEBUG("Policy: 0x%X - Policy Acion: DROP BUNDLE", policy_bits);
+            BSL_LOG_DEBUG("Policy: 0x%" PRIx64 " - Policy Acion: DROP BUNDLE", policy_bits);
             break;
         default:
             policy_action_enum = BSL_POLICYACTION_NOTHING;
-            BSL_LOG_DEBUG("Policy: 0x%X - Policy Acion: DO NOTHING", policy_bits);
+            BSL_LOG_DEBUG("Policy: 0x%" PRIx64 " - Policy Acion: DO NOTHING", policy_bits);
             break;
     }
 
@@ -1038,19 +1319,19 @@ static void BSLP_RegisterPolicyFromBitstring(const BSLP_PolicyParser_BitstringCo
     {
         case 0:
             sec_role_enum = BSL_SECROLE_SOURCE;
-            BSL_LOG_DEBUG("Policy: 0x%X - Security Role: SOURCE", policy_bits);
+            BSL_LOG_DEBUG("Policy: 0x%" PRIx64 " - Security Role: SOURCE", policy_bits);
             break;
         case 1:
             sec_role_enum = BSL_SECROLE_VERIFIER;
-            BSL_LOG_DEBUG("Policy: 0x%X - Security Role: VERIFIER", policy_bits);
+            BSL_LOG_DEBUG("Policy: 0x%" PRIx64 " - Security Role: VERIFIER", policy_bits);
             break;
         case 2:
             sec_role_enum = BSL_SECROLE_ACCEPTOR;
-            BSL_LOG_DEBUG("Policy: 0x%X - Security Role: ACCEPTOR", policy_bits);
+            BSL_LOG_DEBUG("Policy: 0x%" PRIx64 " - Security Role: ACCEPTOR", policy_bits);
             break;
         default:
             sec_role_enum = BSL_SECROLE_VERIFIER;
-            BSL_LOG_DEBUG("Policy: 0x%X - Security Role: VERIFIER", policy_bits);
+            BSL_LOG_DEBUG("Policy: 0x%" PRIx64 " - Security Role: VERIFIER", policy_bits);
             break;
     }
 
@@ -1067,13 +1348,19 @@ static void BSLP_RegisterPolicyFromBitstring(const BSLP_PolicyParser_BitstringCo
 
     // Create a rule to verify security block at APP/CLA Ingress
     char policybits_str[100];
-    snprintf(policybits_str, 100, "Policy: %x", policy_bits);
+    snprintf(policybits_str, 100, "Policy: %" PRIx64, policy_bits);
 
     BSLP_PolicyPredicate_t predicate_all_in;
     BSLP_PolicyPredicate_InitFrom(&predicate_all_in, policy_loc_enum, eid_src_pat_str, "*:**", "*:**");
 
+    int64_t rule_id = 0;
+    while (BSLP_PolicyProvider_GetRuleById(policy, rule_id) != NULL)
+    {
+        ++rule_id;
+    }
+
     BSLP_PolicyRule_t rule_all_in;
-    BSLP_PolicyRule_InitFrom(&rule_all_in, policybits_str, sec_context, sec_role_enum, sec_block_enum,
+    BSLP_PolicyRule_InitFrom(&rule_all_in, rule_id, policybits_str, sec_context, sec_role_enum, sec_block_enum,
                              bundle_block_enum, policy_action_enum);
 
     // move options into rule
@@ -1082,11 +1369,20 @@ static void BSLP_RegisterPolicyFromBitstring(const BSLP_PolicyParser_BitstringCo
     {
         const BSLB_VariantPtrMap_subtype_ct *pair = BSLB_VariantPtrMap_cref(opt_it);
 
-        BSL_Variant_Set(BSLP_PolicyRule_AddOption(&rule_all_in, *(pair->key_ptr)),
-                        BSLB_VariantPtr_ref(*(pair->value_ptr)));
+        BSL_Variant_Move(BSLP_PolicyRule_AddOption(&rule_all_in, *(pair->key_ptr)),
+                         BSLB_VariantPtr_ref(*(pair->value_ptr)));
     }
 
-    BSLP_PolicyProvider_AddRule(policy, &rule_all_in, &predicate_all_in);
+    int res = BSLP_PolicyProvider_AddRule(policy, &rule_all_in, &predicate_all_in);
+    // GCOV_EXCL_START
+    if (res != BSL_SUCCESS)
+    {
+        BSLP_PolicyRule_Deinit(&rule_all_in);
+        BSLP_PolicyPredicate_Deinit(&predicate_all_in);
+    }
+    // GCOV_EXCL_STOP
+
+    return res;
 }
 
 int BSLP_PolicyParser_FromBitstringList(const char *policies, BSLP_PolicyProvider_t *policy)
@@ -1107,9 +1403,16 @@ int BSLP_PolicyParser_FromBitstringList(const char *policies, BSLP_PolicyProvide
         {
             BSL_LOG_ERR("Failed to decode policy integer at: %s", curs);
         }
-        curs = pend;
-        BSLP_RegisterPolicyFromBitstring((int)val, policy, options);
+        curs    = pend;
+        int res = BSLP_RegisterPolicyFromBitstring(val, policy, options);
         BSLB_VariantPtrMap_clear(options);
+
+        // GCOV_EXCL_START
+        if (res != BSL_SUCCESS)
+        {
+            return res;
+        }
+        // GCOV_EXCL_STOP
 
         if (*curs == '\0')
         {

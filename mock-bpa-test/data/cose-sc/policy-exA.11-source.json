@@ -7,14 +7,14 @@
           "rule_id": "1",
           "role": "s",
           "tgt": 6,
-          "loc": "appout",
+          "loc": "appin",
           "sc_id": 3
         },
         "spec": {
           "svc": "bib-integrity",
           "sc_id": 3,
           "sc_parms": {
-            "key_id": "ExampleA.1",
+            "key_name": "ExampleA.1",
             "target_alg": 6,
             "aad_scope": {
               "0": 1,
@@ -26,5 +26,8 @@
         "policy_action_on_fail": "delete_bundle"
       }
     }
-  ]
+  ],
+  "policy_action_no_rules": {
+    "appin": "delete_bundle"
+  }
 }

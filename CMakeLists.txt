@@ -96,7 +96,7 @@ add_compile_options(
     -Wformat=2
     -fno-strict-aliasing -Werror=format-security -fno-common
     -Wstrict-aliasing=2
-    # -Wconversion
+    -Wconversion
     -ffunction-sections
     -fdata-sections
     -fno-omit-frame-pointer
@@ -217,6 +217,7 @@ if(BUILD_LIB)
     install(
         FILES ${PC_FILES}
         DESTINATION "${CMAKE_INSTALL_LIBDIR}/pkgconfig"
+        COMPONENT devel
     )
 
     # cmakeConfig for BSL targets

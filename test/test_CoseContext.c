@@ -33,6 +33,7 @@
 
 #include <bsl/BPSecLib_Private.h>
 #include <bsl/crypto/CryptoInterface.h>
+#include <bsl/crypto/KeyParam.h>
 #include <bsl/dynamic/PublicInterfaceImpl.h>
 #include <bsl/cose_sc/CoseContext.h>
 #include <bsl/cose_sc/CoseMsg.h>
@@ -48,7 +49,7 @@ void suiteSetUp(void)
 {
     TEST_ASSERT_EQUAL_INT(0, BSL_HostDescriptors_Set(MockBPA_Agent_Descriptors(NULL)));
     mock_bpa_LogOpen();
-    mock_bpa_LogSetLeastSeverity(LOG_ERR);
+    mock_bpa_LogSetLeastSeverity(LOG_DEBUG);
 }
 
 int suiteTearDown(int failures)
@@ -89,12 +90,13 @@ static const char *exA_nosec = "9f890700028201692f2f6473742f7376638201692f2f7372
 void test_CoseSc_InvalidOptions_Source(void)
 {
     setenv("BSL_TEST_LOCAL_IPN_EID", "dtn://src/", 1);
-    TEST_ASSERT_EQUAL(0, BSL_TestUtils_LoadBundleFromCBOR(&LocalTestCtx, exA_nosec));
+    TEST_ASSERT_EQUAL(BSL_SUCCESS, BSL_TestUtils_LoadBundleFromCBOR(&LocalTestCtx, exA_nosec));
+    TEST_ASSERT_EQUAL(BSL_SUCCESS, BSL_TestUutils_QueryEmptyPolicy(&LocalTestCtx, BSL_POLICYLOCATION_APPIN));
 
     BSL_SecOper_t sec_oper;
     BSL_SecOper_Init(&sec_oper);
     BSL_SecOper_Populate(&sec_oper, BSLX_COSESC_CTX_ID, 1, 3, BSL_SECBLOCKTYPE_BIB, BSL_SECROLE_SOURCE,
-                         BSL_POLICYACTION_DROP_BUNDLE);
+                         BSL_POLICYACTION_DROP_BUNDLE, 0);
 
     // valid starting point
     set_CoseSc_InvalidOptions_Source_baseline(&sec_oper);
@@ -114,12 +116,13 @@ void test_CoseSc_InvalidOptions_Source(void)
 void test_CoseSc_InvalidOptions_Verifier(void)
 {
     setenv("BSL_TEST_LOCAL_IPN_EID", "dtn://dst/", 1);
-    TEST_ASSERT_EQUAL(0, BSL_TestUtils_LoadBundleFromCBOR(&LocalTestCtx, exA_nosec));
+    TEST_ASSERT_EQUAL(BSL_SUCCESS, BSL_TestUtils_LoadBundleFromCBOR(&LocalTestCtx, exA_nosec));
+    TEST_ASSERT_EQUAL(BSL_SUCCESS, BSL_TestUutils_QueryEmptyPolicy(&LocalTestCtx, BSL_POLICYLOCATION_APPIN));
 
     BSL_SecOper_t sec_oper;
     BSL_SecOper_Init(&sec_oper);
     BSL_SecOper_Populate(&sec_oper, BSLX_COSESC_CTX_ID, 1, 3, BSL_SECBLOCKTYPE_BIB, BSL_SECROLE_VERIFIER,
-                         BSL_POLICYACTION_DROP_BUNDLE);
+                         BSL_POLICYACTION_DROP_BUNDLE, 0);
 
     // no options is a valid start
     TEST_ASSERT_TRUE(BSLX_CoseSc_Validate(&LocalTestCtx.bsl, &LocalTestCtx.mock_bpa_ctr.bundle_ref, &sec_oper));
@@ -219,19 +222,20 @@ void test_AppendixA_Example1_BIB_Source(void)
         TEST_ASSERT_EQUAL_INT(0, BSL_Crypto_LoadKey(keymat.ptr, keymat.len, &keyhandle));
         BSL_Data_Deinit(&keymat);
 
-        BSL_Variant_SetInt64(MockBPA_KeyStore_SetKeyParameter(keyhandle, BSLX_COSEMSG_KEY_PARAM_ALG),
+        BSL_Variant_SetInt64(MockBPA_KeyStore_SetKeyParameter(keyhandle, BSL_CRYPTO_KEYPARAM_ALG),
                              BSLX_COSEMSG_ALG_HMAC_SHA_384_384);
 
         BSL_Data_t keyid = BSL_DATA_INIT_VIEW_CSTR(exA_1_kid);
         TEST_ASSERT_EQUAL_INT(0, MockBPA_KeyStore_AddKey(&keyid, keyhandle));
     }
 
-    TEST_ASSERT_EQUAL(0, BSL_TestUtils_LoadBundleFromCBOR(&LocalTestCtx, exA_nosec));
+    TEST_ASSERT_EQUAL(BSL_SUCCESS, BSL_TestUtils_LoadBundleFromCBOR(&LocalTestCtx, exA_nosec));
+    TEST_ASSERT_EQUAL(BSL_SUCCESS, BSL_TestUutils_QueryEmptyPolicy(&LocalTestCtx, BSL_POLICYLOCATION_APPIN));
 
     BSL_SecOper_t sec_oper;
     BSL_SecOper_Init(&sec_oper);
     BSL_SecOper_Populate(&sec_oper, BSLX_COSESC_CTX_ID, 1, 3, BSL_SECBLOCKTYPE_BIB, BSL_SECROLE_SOURCE,
-                         BSL_POLICYACTION_DROP_BUNDLE);
+                         BSL_POLICYACTION_DROP_BUNDLE, 0);
 
     {
         BSL_Data_t keyid = BSL_DATA_INIT_VIEW_CSTR(exA_1_kid);
@@ -300,6 +304,7 @@ enum OptMismatch_e
     OPT_MISMATCH_MODIFY_BLK_0,
     OPT_MISMATCH_MODIFY_BLK_1,
     OPT_MISMATCH_MODIFY_BLK_3,
+    OPT_MISMATCH_SHORT_TARGET,
 };
 
 TEST_MATRIX([ BSL_SECROLE_VERIFIER, BSL_SECROLE_ACCEPTOR ], [ 0, 1, 2, 3, 4, 5, 6, 7 ])
@@ -314,14 +319,15 @@ void test_AppendixA_Example1_BIB_VerifyAccept(BSL_SecRole_e role, int mismatch)
         TEST_ASSERT_EQUAL_INT(0, BSL_Crypto_LoadKey(keymat.ptr, keymat.len, &keyhandle));
         BSL_Data_Deinit(&keymat);
 
-        BSL_Variant_SetInt64(MockBPA_KeyStore_SetKeyParameter(keyhandle, BSLX_COSEMSG_KEY_PARAM_ALG),
+        BSL_Variant_SetInt64(MockBPA_KeyStore_SetKeyParameter(keyhandle, BSL_CRYPTO_KEYPARAM_ALG),
                              BSLX_COSEMSG_ALG_HMAC_SHA_384_384);
 
         BSL_Data_t keyid = BSL_DATA_INIT_VIEW_CSTR(exA_1_kid);
         TEST_ASSERT_EQUAL_INT(0, MockBPA_KeyStore_AddKey(&keyid, keyhandle));
     }
 
-    TEST_ASSERT_EQUAL(0, BSL_TestUtils_LoadBundleFromCBOR(&LocalTestCtx, exA_1_mac0));
+    TEST_ASSERT_EQUAL(BSL_SUCCESS, BSL_TestUtils_LoadBundleFromCBOR(&LocalTestCtx, exA_1_mac0));
+    TEST_ASSERT_EQUAL(BSL_SUCCESS, BSL_TestUutils_QueryEmptyPolicy(&LocalTestCtx, BSL_POLICYLOCATION_APPIN));
 
     MockBPA_CanonicalBlock_t *alter_blk = NULL;
     if (mismatch == OPT_MISMATCH_MODIFY_BLK_0)
@@ -343,7 +349,8 @@ void test_AppendixA_Example1_BIB_VerifyAccept(BSL_SecRole_e role, int mismatch)
 
     BSL_SecOper_t sec_oper;
     BSL_SecOper_Init(&sec_oper);
-    BSL_SecOper_Populate(&sec_oper, BSLX_COSESC_CTX_ID, 1, 3, BSL_SECBLOCKTYPE_BIB, role, BSL_POLICYACTION_DROP_BUNDLE);
+    BSL_SecOper_Populate(&sec_oper, BSLX_COSESC_CTX_ID, 1, 3, BSL_SECBLOCKTYPE_BIB, role, BSL_POLICYACTION_DROP_BUNDLE,
+                         0);
 
     const char *opt_key_id = (mismatch == OPT_MISMATCH_BAD_KEY_ID) ? "other" : exA_1_kid;
     {
@@ -457,19 +464,20 @@ void test_CCSDS_Example_Mac_Source(void)
         TEST_ASSERT_EQUAL_INT(0, BSL_Crypto_LoadKey(keymat.ptr, keymat.len, &keyhandle));
         BSL_Data_Deinit(&keymat);
 
-        BSL_Variant_SetInt64(MockBPA_KeyStore_SetKeyParameter(keyhandle, BSLX_COSEMSG_KEY_PARAM_ALG),
+        BSL_Variant_SetInt64(MockBPA_KeyStore_SetKeyParameter(keyhandle, BSL_CRYPTO_KEYPARAM_ALG),
                              BSLX_COSEMSG_ALG_AES_KW_256);
 
         BSL_Data_t keyid = BSL_DATA_INIT_VIEW_CSTR(ccsds_mac_kid);
         TEST_ASSERT_EQUAL_INT(0, MockBPA_KeyStore_AddKey(&keyid, keyhandle));
     }
 
-    TEST_ASSERT_EQUAL(0, BSL_TestUtils_LoadBundleFromCBOR(&LocalTestCtx, ccsds_mac_nosec));
+    TEST_ASSERT_EQUAL(BSL_SUCCESS, BSL_TestUtils_LoadBundleFromCBOR(&LocalTestCtx, ccsds_mac_nosec));
+    TEST_ASSERT_EQUAL(BSL_SUCCESS, BSL_TestUutils_QueryEmptyPolicy(&LocalTestCtx, BSL_POLICYLOCATION_APPIN));
 
     BSL_SecOper_t sec_oper;
     BSL_SecOper_Init(&sec_oper);
     BSL_SecOper_Populate(&sec_oper, BSLX_COSESC_CTX_ID, 1, 5, BSL_SECBLOCKTYPE_BIB, BSL_SECROLE_SOURCE,
-                         BSL_POLICYACTION_DROP_BUNDLE);
+                         BSL_POLICYACTION_DROP_BUNDLE, 0);
 
     {
         BSL_Data_t keyid = BSL_DATA_INIT_VIEW_CSTR(ccsds_mac_kid);
@@ -541,14 +549,15 @@ void test_CCSDS_Example_Mac_VerifyAccept(BSL_SecRole_e role, int mismatch)
         TEST_ASSERT_EQUAL_INT(0, BSL_Crypto_LoadKey(keymat.ptr, keymat.len, &keyhandle));
         BSL_Data_Deinit(&keymat);
 
-        BSL_Variant_SetInt64(MockBPA_KeyStore_SetKeyParameter(keyhandle, BSLX_COSEMSG_KEY_PARAM_ALG),
+        BSL_Variant_SetInt64(MockBPA_KeyStore_SetKeyParameter(keyhandle, BSL_CRYPTO_KEYPARAM_ALG),
                              BSLX_COSEMSG_ALG_AES_KW_256);
 
         BSL_Data_t keyid = BSL_DATA_INIT_VIEW_CSTR(ccsds_mac_kid);
         TEST_ASSERT_EQUAL_INT(0, MockBPA_KeyStore_AddKey(&keyid, keyhandle));
     }
 
-    TEST_ASSERT_EQUAL(0, BSL_TestUtils_LoadBundleFromCBOR(&LocalTestCtx, ccsds_mac_bib));
+    TEST_ASSERT_EQUAL(BSL_SUCCESS, BSL_TestUtils_LoadBundleFromCBOR(&LocalTestCtx, ccsds_mac_bib));
+    TEST_ASSERT_EQUAL(BSL_SUCCESS, BSL_TestUutils_QueryEmptyPolicy(&LocalTestCtx, BSL_POLICYLOCATION_APPIN));
 
     MockBPA_CanonicalBlock_t *alter_blk = NULL;
     if (mismatch == OPT_MISMATCH_MODIFY_BLK_0)
@@ -570,7 +579,8 @@ void test_CCSDS_Example_Mac_VerifyAccept(BSL_SecRole_e role, int mismatch)
 
     BSL_SecOper_t sec_oper;
     BSL_SecOper_Init(&sec_oper);
-    BSL_SecOper_Populate(&sec_oper, BSLX_COSESC_CTX_ID, 1, 5, BSL_SECBLOCKTYPE_BIB, role, BSL_POLICYACTION_DROP_BUNDLE);
+    BSL_SecOper_Populate(&sec_oper, BSLX_COSESC_CTX_ID, 1, 5, BSL_SECBLOCKTYPE_BIB, role, BSL_POLICYACTION_DROP_BUNDLE,
+                         0);
 
     const char *opt_key_id = (mismatch == OPT_MISMATCH_BAD_KEY_ID) ? "other" : ccsds_mac_kid;
     {
@@ -607,8 +617,8 @@ void test_CCSDS_Example_Mac_VerifyAccept(BSL_SecRole_e role, int mismatch)
     const int expect_status = ((mismatch == OPT_MISMATCH_NONE) || (mismatch == OPT_MISMATCH_NO_AAD_SCOPE))
                                   ? BSL_SUCCESS
                                   : BSL_ERR_SECURITY_OPERATION_FAILED;
-    // Confirm running operation as source executes without error
-    int exec_status = BSL_ExecBCBVerifierAcceptor(&BSLX_CoseSc_Execute, &LocalTestCtx.bsl,
+    // Confirm operation executes without error
+    int exec_status = BSL_ExecBIBVerifierAcceptor(&BSLX_CoseSc_Execute, &LocalTestCtx.bsl,
                                                   &LocalTestCtx.mock_bpa_ctr.bundle_ref, &sec_oper);
     TEST_ASSERT_EQUAL_INT(expect_status, exec_status);
 
@@ -666,13 +676,13 @@ void test_AppendixA_Example4_BCB_Source(void)
             TEST_ASSERT_EQUAL_INT(0, BSL_Crypto_LoadKey(keymat.ptr, keymat.len, &keyhandle));
             BSL_Data_Deinit(&keymat);
         }
-        BSL_Variant_SetInt64(MockBPA_KeyStore_SetKeyParameter(keyhandle, BSLX_COSEMSG_KEY_PARAM_ALG),
+        BSL_Variant_SetInt64(MockBPA_KeyStore_SetKeyParameter(keyhandle, BSL_CRYPTO_KEYPARAM_ALG),
                              BSLX_COSEMSG_ALG_AES_GCM_256);
         {
             BSL_Data_t buf;
             BSL_Data_Init(&buf);
             TEST_ASSERT_EQUAL(0, BSL_TestUtils_DecodeBase16_cstr(&buf, exA_4_biv));
-            BSL_Variant_SetBytestr(MockBPA_KeyStore_SetKeyParameter(keyhandle, BSLX_COSEMSG_KEY_PARAM_BASEIV), buf);
+            BSL_Variant_SetBytestr(MockBPA_KeyStore_SetKeyParameter(keyhandle, BSL_CRYPTO_KEYPARAM_BASEIV), buf);
             BSL_Data_Deinit(&buf);
         }
 
@@ -680,12 +690,13 @@ void test_AppendixA_Example4_BCB_Source(void)
         TEST_ASSERT_EQUAL_INT(0, MockBPA_KeyStore_AddKey(&keyid, keyhandle));
     }
 
-    TEST_ASSERT_EQUAL(0, BSL_TestUtils_LoadBundleFromCBOR(&LocalTestCtx, exA_nosec));
+    TEST_ASSERT_EQUAL(BSL_SUCCESS, BSL_TestUtils_LoadBundleFromCBOR(&LocalTestCtx, exA_nosec));
+    TEST_ASSERT_EQUAL(BSL_SUCCESS, BSL_TestUutils_QueryEmptyPolicy(&LocalTestCtx, BSL_POLICYLOCATION_APPIN));
 
     BSL_SecOper_t sec_oper;
     BSL_SecOper_Init(&sec_oper);
     BSL_SecOper_Populate(&sec_oper, BSLX_COSESC_CTX_ID, 1, 3, BSL_SECBLOCKTYPE_BCB, BSL_SECROLE_SOURCE,
-                         BSL_POLICYACTION_DROP_BUNDLE);
+                         BSL_POLICYACTION_DROP_BUNDLE, 0);
 
     {
         BSL_Data_t keyid = BSL_DATA_INIT_VIEW_CSTR(exA_4_kid);
@@ -749,6 +760,7 @@ void test_AppendixA_Example4_BCB_Source(void)
 }
 
 // no use of OPT_MISMATCH_MODIFY_BLK_3 here (tag is in the ciphertext)
+TEST_CASE(BSL_SECROLE_VERIFIER, 8)
 TEST_MATRIX([ BSL_SECROLE_VERIFIER, BSL_SECROLE_ACCEPTOR ], [ 0, 1, 2, 3, 4, 5 ])
 void test_AppendixA_Example4_BCB_VerifyAccept(BSL_SecRole_e role, int mismatch)
 {
@@ -761,13 +773,13 @@ void test_AppendixA_Example4_BCB_VerifyAccept(BSL_SecRole_e role, int mismatch)
         TEST_ASSERT_EQUAL_INT(0, BSL_Crypto_LoadKey(keymat.ptr, keymat.len, &keyhandle));
         BSL_Data_Deinit(&keymat);
 
-        BSL_Variant_SetInt64(MockBPA_KeyStore_SetKeyParameter(keyhandle, BSLX_COSEMSG_KEY_PARAM_ALG),
+        BSL_Variant_SetInt64(MockBPA_KeyStore_SetKeyParameter(keyhandle, BSL_CRYPTO_KEYPARAM_ALG),
                              BSLX_COSEMSG_ALG_AES_GCM_256);
         {
             BSL_Data_t buf;
             BSL_Data_Init(&buf);
             TEST_ASSERT_EQUAL(0, BSL_TestUtils_DecodeBase16_cstr(&buf, exA_4_biv));
-            BSL_Variant_SetBytestr(MockBPA_KeyStore_SetKeyParameter(keyhandle, BSLX_COSEMSG_KEY_PARAM_BASEIV), buf);
+            BSL_Variant_SetBytestr(MockBPA_KeyStore_SetKeyParameter(keyhandle, BSL_CRYPTO_KEYPARAM_BASEIV), buf);
             BSL_Data_Deinit(&buf);
         }
 
@@ -775,9 +787,11 @@ void test_AppendixA_Example4_BCB_VerifyAccept(BSL_SecRole_e role, int mismatch)
         TEST_ASSERT_EQUAL_INT(0, MockBPA_KeyStore_AddKey(&keyid, keyhandle));
     }
 
-    TEST_ASSERT_EQUAL(0, BSL_TestUtils_LoadBundleFromCBOR(&LocalTestCtx, exA_4_enc0));
+    TEST_ASSERT_EQUAL(BSL_SUCCESS, BSL_TestUtils_LoadBundleFromCBOR(&LocalTestCtx, exA_4_enc0));
+    TEST_ASSERT_EQUAL(BSL_SUCCESS, BSL_TestUutils_QueryEmptyPolicy(&LocalTestCtx, BSL_POLICYLOCATION_APPIN));
 
-    MockBPA_CanonicalBlock_t *alter_blk = NULL;
+    MockBPA_CanonicalBlock_t *alter_blk         = NULL;
+    size_t                    original_btsd_len = 0;
     if (mismatch == OPT_MISMATCH_MODIFY_BLK_0)
     {
         // manipulate encoded form
@@ -794,10 +808,21 @@ void test_AppendixA_Example4_BCB_VerifyAccept(BSL_SecRole_e role, int mismatch)
 
         ((uint8_t *)alter_blk->btsd)[alter_blk->btsd_len - 1] += 1;
     }
+    else if (mismatch == OPT_MISMATCH_SHORT_TARGET)
+    {
+        MockBPA_CanonicalBlock_t **found = MockBPA_BlockByNum_get(LocalTestCtx.mock_bpa_ctr.bundle->blocks_num, 1);
+        TEST_ASSERT_NOT_NULL(found);
+        alter_blk = *found;
+        TEST_ASSERT_NOT_NULL(alter_blk);
+
+        original_btsd_len   = alter_blk->btsd_len;
+        alter_blk->btsd_len = 15;
+    }
 
     BSL_SecOper_t sec_oper;
     BSL_SecOper_Init(&sec_oper);
-    BSL_SecOper_Populate(&sec_oper, BSLX_COSESC_CTX_ID, 1, 3, BSL_SECBLOCKTYPE_BCB, role, BSL_POLICYACTION_DROP_BUNDLE);
+    BSL_SecOper_Populate(&sec_oper, BSLX_COSESC_CTX_ID, 1, 3, BSL_SECBLOCKTYPE_BCB, role, BSL_POLICYACTION_DROP_BUNDLE,
+                         0);
 
     const char *opt_key_id = (mismatch == OPT_MISMATCH_BAD_KEY_ID) ? "other" : exA_4_kid;
     {
@@ -838,7 +863,11 @@ void test_AppendixA_Example4_BCB_VerifyAccept(BSL_SecRole_e role, int mismatch)
                                                   &LocalTestCtx.mock_bpa_ctr.bundle_ref, &sec_oper);
     TEST_ASSERT_EQUAL_INT(expect_status, exec_status);
 
-    if (alter_blk)
+    if (mismatch == OPT_MISMATCH_SHORT_TARGET)
+    {
+        alter_blk->btsd_len = original_btsd_len;
+    }
+    else if (alter_blk)
     {
         // put back for output comparison
         ((uint8_t *)alter_blk->btsd)[alter_blk->btsd_len - 1] -= 1;
@@ -916,19 +945,20 @@ void test_AppendixA_Example5_BCB_Source(void)
             TEST_ASSERT_EQUAL_INT(0, BSL_Crypto_LoadKey(keymat.ptr, keymat.len, &keyhandle));
             BSL_Data_Deinit(&keymat);
         }
-        BSL_Variant_SetInt64(MockBPA_KeyStore_SetKeyParameter(keyhandle, BSLX_COSEMSG_KEY_PARAM_ALG),
+        BSL_Variant_SetInt64(MockBPA_KeyStore_SetKeyParameter(keyhandle, BSL_CRYPTO_KEYPARAM_ALG),
                              BSLX_COSEMSG_ALG_AES_KW_256);
 
         BSL_Data_t keyid = BSL_DATA_INIT_VIEW_CSTR(exA_5_kid);
         TEST_ASSERT_EQUAL_INT(0, MockBPA_KeyStore_AddKey(&keyid, keyhandle));
     }
 
-    TEST_ASSERT_EQUAL(0, BSL_TestUtils_LoadBundleFromCBOR(&LocalTestCtx, exA_nosec));
+    TEST_ASSERT_EQUAL(BSL_SUCCESS, BSL_TestUtils_LoadBundleFromCBOR(&LocalTestCtx, exA_nosec));
+    TEST_ASSERT_EQUAL(BSL_SUCCESS, BSL_TestUutils_QueryEmptyPolicy(&LocalTestCtx, BSL_POLICYLOCATION_APPIN));
 
     BSL_SecOper_t sec_oper;
     BSL_SecOper_Init(&sec_oper);
     BSL_SecOper_Populate(&sec_oper, BSLX_COSESC_CTX_ID, 1, 3, BSL_SECBLOCKTYPE_BCB, BSL_SECROLE_SOURCE,
-                         BSL_POLICYACTION_DROP_BUNDLE);
+                         BSL_POLICYACTION_DROP_BUNDLE, 0);
 
     {
         BSL_Data_t keyid = BSL_DATA_INIT_VIEW_CSTR(exA_5_kid);
@@ -999,14 +1029,15 @@ void test_AppendixA_Example5_BCB_VerifyAccept(BSL_SecRole_e role, int mismatch)
         TEST_ASSERT_EQUAL_INT(0, BSL_Crypto_LoadKey(keymat.ptr, keymat.len, &keyhandle));
         BSL_Data_Deinit(&keymat);
 
-        BSL_Variant_SetInt64(MockBPA_KeyStore_SetKeyParameter(keyhandle, BSLX_COSEMSG_KEY_PARAM_ALG),
+        BSL_Variant_SetInt64(MockBPA_KeyStore_SetKeyParameter(keyhandle, BSL_CRYPTO_KEYPARAM_ALG),
                              BSLX_COSEMSG_ALG_AES_KW_256);
 
         BSL_Data_t keyid = BSL_DATA_INIT_VIEW_CSTR(exA_5_kid);
         TEST_ASSERT_EQUAL_INT(0, MockBPA_KeyStore_AddKey(&keyid, keyhandle));
     }
 
-    TEST_ASSERT_EQUAL(0, BSL_TestUtils_LoadBundleFromCBOR(&LocalTestCtx, exA_5_enc));
+    TEST_ASSERT_EQUAL(BSL_SUCCESS, BSL_TestUtils_LoadBundleFromCBOR(&LocalTestCtx, exA_5_enc));
+    TEST_ASSERT_EQUAL(BSL_SUCCESS, BSL_TestUutils_QueryEmptyPolicy(&LocalTestCtx, BSL_POLICYLOCATION_APPIN));
 
     MockBPA_CanonicalBlock_t *alter_blk = NULL;
     if (mismatch == OPT_MISMATCH_MODIFY_BLK_0)
@@ -1028,7 +1059,8 @@ void test_AppendixA_Example5_BCB_VerifyAccept(BSL_SecRole_e role, int mismatch)
 
     BSL_SecOper_t sec_oper;
     BSL_SecOper_Init(&sec_oper);
-    BSL_SecOper_Populate(&sec_oper, BSLX_COSESC_CTX_ID, 1, 3, BSL_SECBLOCKTYPE_BCB, role, BSL_POLICYACTION_DROP_BUNDLE);
+    BSL_SecOper_Populate(&sec_oper, BSLX_COSESC_CTX_ID, 1, 3, BSL_SECBLOCKTYPE_BCB, role, BSL_POLICYACTION_DROP_BUNDLE,
+                         0);
 
     const char *opt_key_id = (mismatch == OPT_MISMATCH_BAD_KEY_ID) ? "other" : exA_5_kid;
     {
@@ -1144,19 +1176,20 @@ void test_AppendixA_Example6_BCB_Source(void)
             TEST_ASSERT_EQUAL_INT(0, BSL_Crypto_LoadKey(keymat.ptr, keymat.len, &keyhandle));
             BSL_Data_Deinit(&keymat);
         }
-        BSL_Variant_SetInt64(MockBPA_KeyStore_SetKeyParameter(keyhandle, BSLX_COSEMSG_KEY_PARAM_ALG),
+        BSL_Variant_SetInt64(MockBPA_KeyStore_SetKeyParameter(keyhandle, BSL_CRYPTO_KEYPARAM_ALG),
                              BSLX_COSEMSG_ALG_DIRECT_HKDF_SHA_512);
 
         BSL_Data_t keyid = BSL_DATA_INIT_VIEW_CSTR(exA_6_kid);
         MockBPA_KeyStore_AddKey(&keyid, keyhandle);
     }
 
-    TEST_ASSERT_EQUAL(0, BSL_TestUtils_LoadBundleFromCBOR(&LocalTestCtx, exA_nosec));
+    TEST_ASSERT_EQUAL(BSL_SUCCESS, BSL_TestUtils_LoadBundleFromCBOR(&LocalTestCtx, exA_nosec));
+    TEST_ASSERT_EQUAL(BSL_SUCCESS, BSL_TestUutils_QueryEmptyPolicy(&LocalTestCtx, BSL_POLICYLOCATION_APPIN));
 
     BSL_SecOper_t sec_oper;
     BSL_SecOper_Init(&sec_oper);
     BSL_SecOper_Populate(&sec_oper, BSLX_COSESC_CTX_ID, 1, 3, BSL_SECBLOCKTYPE_BCB, BSL_SECROLE_SOURCE,
-                         BSL_POLICYACTION_DROP_BUNDLE);
+                         BSL_POLICYACTION_DROP_BUNDLE, 0);
 
     {
         BSL_Data_t keyid = BSL_DATA_INIT_VIEW_CSTR(exA_6_kid);

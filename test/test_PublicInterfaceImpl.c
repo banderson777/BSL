@@ -59,7 +59,7 @@ void setUp(void)
     TEST_ASSERT_EQUAL(0, BSL_TestContext_Init(&LocalTestCtx));
     BSL_TestUtils_SetupDefaultSecurityContext(&LocalTestCtx.bsl);
     BSL_SecurityActionSet_Init(&action_set);
-    policy_provider = BSLP_PolicyProvider_Init(1);
+    policy_provider = BSLP_PolicyProvider_New(1);
 
     /// Register the policy provider with some rules
     BSL_PolicyDesc_t policy_desc = {
@@ -82,8 +82,8 @@ void setUp(void)
     BSLP_PolicyPredicate_t predicate_1;
     BSLP_PolicyPredicate_InitFrom(&predicate_1, BSL_POLICYLOCATION_CLIN, "ipn:*.1.1", "*:**", "*:**");
     BSLP_PolicyRule_t rule_1;
-    BSLP_PolicyRule_InitFrom(&rule_1, "ACCEPT BIB OVER PAYLOAD AT CLIN FILTER(SRC=ipn:1.1) WITH POLICY DROP BLOCK", 1,
-                             BSL_SECROLE_ACCEPTOR, BSL_SECBLOCKTYPE_BIB, BSL_BLOCK_TYPE_PAYLOAD,
+    BSLP_PolicyRule_InitFrom(&rule_1, 1, "ACCEPT BIB OVER PAYLOAD AT CLIN FILTER(SRC=ipn:1.1) WITH POLICY DROP BLOCK",
+                             1, BSL_SECROLE_ACCEPTOR, BSL_SECBLOCKTYPE_BIB, BSL_BLOCK_TYPE_PAYLOAD,
                              BSL_POLICYACTION_DROP_BLOCK);
     BSL_Variant_SetInt64(BSLP_PolicyRule_AddOption(&rule_1, BSLX_BIB_OPT_SHA_VARIANT), RFC9173_BIB_SHA_HMAC512);
     BSL_Variant_SetInt64(BSLP_PolicyRule_AddOption(&rule_1, BSLX_BIB_OPT_SCOPE), 0);
@@ -95,7 +95,7 @@ void setUp(void)
     BSLP_PolicyPredicate_t predicate_2;
     BSLP_PolicyPredicate_InitFrom(&predicate_2, BSL_POLICYLOCATION_CLIN, "ipn:*.1.2", "*:**", "*:**");
     BSLP_PolicyRule_t rule_2;
-    BSLP_PolicyRule_InitFrom(&rule_2, "ACCEPT BIB OVER PAYLOAD AT CLIN FILTER(SRC=ipn:1.2)", 1, BSL_SECROLE_ACCEPTOR,
+    BSLP_PolicyRule_InitFrom(&rule_2, 2, "ACCEPT BIB OVER PAYLOAD AT CLIN FILTER(SRC=ipn:1.2)", 1, BSL_SECROLE_ACCEPTOR,
                              BSL_SECBLOCKTYPE_BIB, BSL_BLOCK_TYPE_PAYLOAD, BSL_POLICYACTION_DROP_BUNDLE);
     BSL_Variant_SetInt64(BSLP_PolicyRule_AddOption(&rule_2, BSLX_BIB_OPT_SHA_VARIANT), RFC9173_BIB_SHA_HMAC512);
     BSL_Variant_SetInt64(BSLP_PolicyRule_AddOption(&rule_2, BSLX_BIB_OPT_SCOPE), 0);
@@ -107,7 +107,7 @@ void setUp(void)
     BSLP_PolicyPredicate_t predicate_3;
     BSLP_PolicyPredicate_InitFrom(&predicate_3, BSL_POLICYLOCATION_CLIN, "ipn:*.1.3", "*:**", "*:**");
     BSLP_PolicyRule_t rule_3;
-    BSLP_PolicyRule_InitFrom(&rule_3, "ACCEPT BIB OVER PAYLOAD AT CLIN FILTER(SRC=ipn:1.3)", 1, BSL_SECROLE_ACCEPTOR,
+    BSLP_PolicyRule_InitFrom(&rule_3, 3, "ACCEPT BIB OVER PAYLOAD AT CLIN FILTER(SRC=ipn:1.3)", 1, BSL_SECROLE_ACCEPTOR,
                              BSL_SECBLOCKTYPE_BIB, BSL_BLOCK_TYPE_PAYLOAD, BSL_POLICYACTION_DROP_BLOCK);
     BSL_Variant_SetInt64(BSLP_PolicyRule_AddOption(&rule_3, BSLX_BIB_OPT_SHA_VARIANT), RFC9173_BIB_SHA_HMAC512);
     BSL_Variant_SetInt64(BSLP_PolicyRule_AddOption(&rule_3, BSLX_BIB_OPT_SCOPE), 0);
@@ -119,7 +119,7 @@ void setUp(void)
     BSLP_PolicyPredicate_t predicate_4;
     BSLP_PolicyPredicate_InitFrom(&predicate_4, BSL_POLICYLOCATION_CLIN, "ipn:*.1.4", "*:**", "*:**");
     BSLP_PolicyRule_t rule_4;
-    BSLP_PolicyRule_InitFrom(&rule_4, "ACCEPT BIB OVER PAYLOAD AT CLIN FILTER(SRC=ipn:1.4)", 1, BSL_SECROLE_ACCEPTOR,
+    BSLP_PolicyRule_InitFrom(&rule_4, 4, "ACCEPT BIB OVER PAYLOAD AT CLIN FILTER(SRC=ipn:1.4)", 1, BSL_SECROLE_ACCEPTOR,
                              BSL_SECBLOCKTYPE_BIB, BSL_BLOCK_TYPE_PAYLOAD, BSL_POLICYACTION_NOTHING);
     BSL_Variant_SetInt64(BSLP_PolicyRule_AddOption(&rule_4, BSLX_BIB_OPT_SHA_VARIANT), RFC9173_BIB_SHA_HMAC512);
     BSL_Variant_SetInt64(BSLP_PolicyRule_AddOption(&rule_4, BSLX_BIB_OPT_SCOPE), 0);
@@ -132,8 +132,8 @@ void setUp(void)
     BSLP_PolicyPredicate_t predicate_5;
     BSLP_PolicyPredicate_InitFrom(&predicate_5, BSL_POLICYLOCATION_CLIN, "ipn:*.1.5", "*:**", "*:**");
     BSLP_PolicyRule_t rule_5;
-    BSLP_PolicyRule_InitFrom(&rule_5, "ACCEPT BCB OVER PAYLOAD AT CLIN FILTER(SRC=ipn:1.5) WITH POLICY DROP BLOCK", 2,
-                             BSL_SECROLE_ACCEPTOR, BSL_SECBLOCKTYPE_BCB, BSL_BLOCK_TYPE_PAYLOAD,
+    BSLP_PolicyRule_InitFrom(&rule_5, 5, "ACCEPT BCB OVER PAYLOAD AT CLIN FILTER(SRC=ipn:1.5) WITH POLICY DROP BLOCK",
+                             2, BSL_SECROLE_ACCEPTOR, BSL_SECBLOCKTYPE_BCB, BSL_BLOCK_TYPE_PAYLOAD,
                              BSL_POLICYACTION_DROP_BLOCK);
     BSL_Variant_SetTextstr(BSLP_PolicyRule_AddOption(&rule_5, BSLX_BCB_OPT_KEY_ID), RFC9173_EXAMPLE_A2_KEY);
     BSL_Variant_SetBytestr(BSLP_PolicyRule_AddOption(&rule_5, BSLX_BCB_OPT_WRAPPED_KEY), wrapkey_data);
@@ -145,7 +145,7 @@ void setUp(void)
     BSLP_PolicyPredicate_t predicate_6;
     BSLP_PolicyPredicate_InitFrom(&predicate_6, BSL_POLICYLOCATION_CLIN, "ipn:*.1.6", "*:**", "*:**");
     BSLP_PolicyRule_t rule_6;
-    BSLP_PolicyRule_InitFrom(&rule_6, "ACCEPT BCB OVER PAYLOAD AT CLIN FILTER(SRC=ipn:1.6)", 2, BSL_SECROLE_ACCEPTOR,
+    BSLP_PolicyRule_InitFrom(&rule_6, 6, "ACCEPT BCB OVER PAYLOAD AT CLIN FILTER(SRC=ipn:1.6)", 2, BSL_SECROLE_ACCEPTOR,
                              BSL_SECBLOCKTYPE_BCB, BSL_BLOCK_TYPE_PAYLOAD, BSL_POLICYACTION_DROP_BUNDLE);
     BSL_Variant_SetTextstr(BSLP_PolicyRule_AddOption(&rule_6, BSLX_BCB_OPT_KEY_ID), RFC9173_EXAMPLE_A1_KEY);
     BSL_Variant_SetBytestr(BSLP_PolicyRule_AddOption(&rule_6, BSLX_BCB_OPT_WRAPPED_KEY), wrapkey_data);
@@ -157,7 +157,7 @@ void setUp(void)
     BSLP_PolicyPredicate_t predicate_7;
     BSLP_PolicyPredicate_InitFrom(&predicate_7, BSL_POLICYLOCATION_CLIN, "ipn:*.1.7", "*:**", "*:**");
     BSLP_PolicyRule_t rule_7;
-    BSLP_PolicyRule_InitFrom(&rule_7, "ACCEPT BCB OVER PAYLOAD AT CLIN FILTER(SRC=ipn:1.7)", 2, BSL_SECROLE_ACCEPTOR,
+    BSLP_PolicyRule_InitFrom(&rule_7, 7, "ACCEPT BCB OVER PAYLOAD AT CLIN FILTER(SRC=ipn:1.7)", 2, BSL_SECROLE_ACCEPTOR,
                              BSL_SECBLOCKTYPE_BCB, BSL_BLOCK_TYPE_PAYLOAD, BSL_POLICYACTION_DROP_BLOCK);
     BSL_Variant_SetTextstr(BSLP_PolicyRule_AddOption(&rule_7, BSLX_BCB_OPT_KEY_ID), RFC9173_EXAMPLE_A1_KEY);
     BSL_Variant_SetBytestr(BSLP_PolicyRule_AddOption(&rule_7, BSLX_BCB_OPT_WRAPPED_KEY), wrapkey_data);
@@ -169,7 +169,7 @@ void setUp(void)
     BSLP_PolicyPredicate_t predicate_8;
     BSLP_PolicyPredicate_InitFrom(&predicate_8, BSL_POLICYLOCATION_CLIN, "ipn:*.1.8", "*:**", "*:**");
     BSLP_PolicyRule_t rule_8;
-    BSLP_PolicyRule_InitFrom(&rule_8, "ACCEPT BCB OVER PAYLOAD AT CLIN FILTER(SRC=ipn:1.8)", 2, BSL_SECROLE_ACCEPTOR,
+    BSLP_PolicyRule_InitFrom(&rule_8, 8, "ACCEPT BCB OVER PAYLOAD AT CLIN FILTER(SRC=ipn:1.8)", 2, BSL_SECROLE_ACCEPTOR,
                              BSL_SECBLOCKTYPE_BCB, BSL_BLOCK_TYPE_PAYLOAD, BSL_POLICYACTION_NOTHING);
     BSL_Variant_SetTextstr(BSLP_PolicyRule_AddOption(&rule_8, BSLX_BCB_OPT_KEY_ID), RFC9173_EXAMPLE_A1_KEY);
     BSL_Variant_SetBytestr(BSLP_PolicyRule_AddOption(&rule_8, BSLX_BCB_OPT_WRAPPED_KEY), wrapkey_data);
@@ -183,8 +183,8 @@ void setUp(void)
     BSLP_PolicyPredicate_t predicate_9a;
     BSLP_PolicyPredicate_InitFrom(&predicate_9a, BSL_POLICYLOCATION_CLIN, "ipn:*.1.9", "*:**", "*:**");
     BSLP_PolicyRule_t rule_9a;
-    BSLP_PolicyRule_InitFrom(&rule_9a, "ACCEPT BIB OVER PAYLOAD AT CLIN FILTER(SRC=ipn:1.9) WITH POLICY DROP BLOCK", 1,
-                             BSL_SECROLE_ACCEPTOR, BSL_SECBLOCKTYPE_BIB, BSL_BLOCK_TYPE_PAYLOAD,
+    BSLP_PolicyRule_InitFrom(&rule_9a, 9, "ACCEPT BIB OVER PAYLOAD AT CLIN FILTER(SRC=ipn:1.9) WITH POLICY DROP BLOCK",
+                             1, BSL_SECROLE_ACCEPTOR, BSL_SECBLOCKTYPE_BIB, BSL_BLOCK_TYPE_PAYLOAD,
                              BSL_POLICYACTION_DROP_BLOCK);
     BSL_Variant_SetInt64(BSLP_PolicyRule_AddOption(&rule_9a, BSLX_BIB_OPT_SHA_VARIANT), RFC9173_BIB_SHA_HMAC512);
     BSL_Variant_SetInt64(BSLP_PolicyRule_AddOption(&rule_9a, BSLX_BIB_OPT_SCOPE), 0);
@@ -195,9 +195,9 @@ void setUp(void)
     BSLP_PolicyPredicate_t predicate_9b;
     BSLP_PolicyPredicate_InitFrom(&predicate_9b, BSL_POLICYLOCATION_CLIN, "ipn:*.1.9", "*:**", "*:**");
     BSLP_PolicyRule_t rule_9b;
-    BSLP_PolicyRule_InitFrom(&rule_9b, "ACCEPT BCB OVER PAYLOAD AT CLIN FILTER(SRC=ipn:1.9) WITH POLICY DROP BLOCK", 2,
-                             BSL_SECROLE_ACCEPTOR, BSL_SECBLOCKTYPE_BCB, BSL_BLOCK_TYPE_PAYLOAD,
-                             BSL_POLICYACTION_DROP_BLOCK);
+    BSLP_PolicyRule_InitFrom(
+        &rule_9b, 109, "ACCEPT BCB OVER PAYLOAD AT CLIN FILTER(SRC=ipn:1.9) WITH POLICY DROP BLOCK", 2,
+        BSL_SECROLE_ACCEPTOR, BSL_SECBLOCKTYPE_BCB, BSL_BLOCK_TYPE_PAYLOAD, BSL_POLICYACTION_DROP_BLOCK);
     BSL_Variant_SetTextstr(BSLP_PolicyRule_AddOption(&rule_9b, BSLX_BCB_OPT_KEY_ID), RFC9173_EXAMPLE_A2_KEY);
     BSL_Variant_SetBytestr(BSLP_PolicyRule_AddOption(&rule_9b, BSLX_BCB_OPT_WRAPPED_KEY), wrapkey_data);
     BSL_Variant_SetInt64(BSLP_PolicyRule_AddOption(&rule_9b, BSLX_BCB_OPT_AES_VARIANT),
@@ -210,9 +210,9 @@ void setUp(void)
     BSLP_PolicyPredicate_t predicate_13;
     BSLP_PolicyPredicate_InitFrom(&predicate_13, BSL_POLICYLOCATION_CLOUT, "*:**", "*:**", "ipn:*.1.1");
     BSLP_PolicyRule_t rule_13;
-    BSLP_PolicyRule_InitFrom(&rule_13, "SOURCE BIB OVER PAYLOAD AT CLOUT FILTER(DEST=ipn:1.1) WITH POLICY DROP BLOCK",
-                             1, BSL_SECROLE_SOURCE, BSL_SECBLOCKTYPE_BIB, BSL_BLOCK_TYPE_PAYLOAD,
-                             BSL_POLICYACTION_DROP_BLOCK);
+    BSLP_PolicyRule_InitFrom(
+        &rule_13, 13, "SOURCE BIB OVER PAYLOAD AT CLOUT FILTER(DEST=ipn:1.1) WITH POLICY DROP BLOCK", 1,
+        BSL_SECROLE_SOURCE, BSL_SECBLOCKTYPE_BIB, BSL_BLOCK_TYPE_PAYLOAD, BSL_POLICYACTION_DROP_BLOCK);
     BSL_Variant_SetInt64(BSLP_PolicyRule_AddOption(&rule_13, BSLX_BIB_OPT_SHA_VARIANT), RFC9173_BIB_SHA_HMAC512);
     BSL_Variant_SetInt64(BSLP_PolicyRule_AddOption(&rule_13, BSLX_BIB_OPT_SCOPE), 0);
     BSL_Variant_SetTextstr(BSLP_PolicyRule_AddOption(&rule_13, BSLX_BIB_OPT_KEY_ID), RFC9173_EXAMPLE_A1_KEY);
@@ -224,8 +224,9 @@ void setUp(void)
     BSLP_PolicyPredicate_t predicate_14;
     BSLP_PolicyPredicate_InitFrom(&predicate_14, BSL_POLICYLOCATION_CLOUT, "*:**", "*:**", "ipn:*.1.5");
     BSLP_PolicyRule_t rule_14;
-    BSLP_PolicyRule_InitFrom(&rule_14, "SOURCE BCB OVER PAYLOAD AT CLOUT FILTER(DEST=ipn:1.5)", 2, BSL_SECROLE_SOURCE,
-                             BSL_SECBLOCKTYPE_BCB, BSL_BLOCK_TYPE_PAYLOAD, BSL_POLICYACTION_DROP_BLOCK);
+    BSLP_PolicyRule_InitFrom(&rule_14, 14, "SOURCE BCB OVER PAYLOAD AT CLOUT FILTER(DEST=ipn:1.5)", 2,
+                             BSL_SECROLE_SOURCE, BSL_SECBLOCKTYPE_BCB, BSL_BLOCK_TYPE_PAYLOAD,
+                             BSL_POLICYACTION_DROP_BLOCK);
     BSL_Variant_SetTextstr(BSLP_PolicyRule_AddOption(&rule_14, BSLX_BCB_OPT_KEY_ID), RFC9173_EXAMPLE_A2_KEY);
     BSL_Variant_SetInt64(BSLP_PolicyRule_AddOption(&rule_14, BSLX_BCB_OPT_AES_VARIANT),
                          RFC9173_BCB_AES_VARIANT_A128GCM);
@@ -239,9 +240,9 @@ void setUp(void)
     BSLP_PolicyPredicate_t predicate_15a;
     BSLP_PolicyPredicate_InitFrom(&predicate_15a, BSL_POLICYLOCATION_CLOUT, "*:**", "*:**", "ipn:*.1.9");
     BSLP_PolicyRule_t rule_15a;
-    BSLP_PolicyRule_InitFrom(&rule_15a, "SOURCE BIB OVER PAYLOAD AT CLOUT FILTER(DEST=ipn:1.9) WITH POLICY DROP BLOCK",
-                             1, BSL_SECROLE_SOURCE, BSL_SECBLOCKTYPE_BIB, BSL_BLOCK_TYPE_PAYLOAD,
-                             BSL_POLICYACTION_DROP_BLOCK);
+    BSLP_PolicyRule_InitFrom(
+        &rule_15a, 15, "SOURCE BIB OVER PAYLOAD AT CLOUT FILTER(DEST=ipn:1.9) WITH POLICY DROP BLOCK", 1,
+        BSL_SECROLE_SOURCE, BSL_SECBLOCKTYPE_BIB, BSL_BLOCK_TYPE_PAYLOAD, BSL_POLICYACTION_DROP_BLOCK);
     BSL_Variant_SetInt64(BSLP_PolicyRule_AddOption(&rule_15a, BSLX_BIB_OPT_SHA_VARIANT), RFC9173_BIB_SHA_HMAC384);
     BSL_Variant_SetInt64(BSLP_PolicyRule_AddOption(&rule_15a, BSLX_BIB_OPT_SCOPE), 0x7);
     BSL_Variant_SetTextstr(BSLP_PolicyRule_AddOption(&rule_15a, BSLX_BIB_OPT_KEY_ID), RFC9173_EXAMPLE_A1_KEY);
@@ -251,8 +252,9 @@ void setUp(void)
     BSLP_PolicyPredicate_t predicate_15b;
     BSLP_PolicyPredicate_InitFrom(&predicate_15b, BSL_POLICYLOCATION_CLOUT, "*:**", "*:**", "ipn:*.1.9");
     BSLP_PolicyRule_t rule_15b;
-    BSLP_PolicyRule_InitFrom(&rule_15b, "SOURCE BCB OVER PAYLOAD AT CLOUT FILTER(DEST=ipn:1.9)", 2, BSL_SECROLE_SOURCE,
-                             BSL_SECBLOCKTYPE_BCB, BSL_BLOCK_TYPE_PAYLOAD, BSL_POLICYACTION_DROP_BLOCK);
+    BSLP_PolicyRule_InitFrom(&rule_15b, 115, "SOURCE BCB OVER PAYLOAD AT CLOUT FILTER(DEST=ipn:1.9)", 2,
+                             BSL_SECROLE_SOURCE, BSL_SECBLOCKTYPE_BCB, BSL_BLOCK_TYPE_PAYLOAD,
+                             BSL_POLICYACTION_DROP_BLOCK);
     BSL_Variant_SetTextstr(BSLP_PolicyRule_AddOption(&rule_15b, BSLX_BCB_OPT_KEY_ID), RFC9173_EXAMPLE_A4_BCB_KEY);
     BSL_Variant_SetInt64(BSLP_PolicyRule_AddOption(&rule_15b, BSLX_BCB_OPT_AES_VARIANT),
                          RFC9173_BCB_AES_VARIANT_A256GCM);
@@ -265,8 +267,9 @@ void setUp(void)
     BSLP_PolicyPredicate_t predicate_17;
     BSLP_PolicyPredicate_InitFrom(&predicate_17, BSL_POLICYLOCATION_APPIN, "*:**", "*:**", "ipn:*.1.1");
     BSLP_PolicyRule_t rule_17;
-    BSLP_PolicyRule_InitFrom(&rule_17, "VERIFY BIB OVER PAYLOAD AT APPIN FILTER(DEST=ipn:1.1)", 1, BSL_SECROLE_VERIFIER,
-                             BSL_SECBLOCKTYPE_BIB, BSL_BLOCK_TYPE_PAYLOAD, BSL_POLICYACTION_DROP_BLOCK);
+    BSLP_PolicyRule_InitFrom(&rule_17, 17, "VERIFY BIB OVER PAYLOAD AT APPIN FILTER(DEST=ipn:1.1)", 1,
+                             BSL_SECROLE_VERIFIER, BSL_SECBLOCKTYPE_BIB, BSL_BLOCK_TYPE_PAYLOAD,
+                             BSL_POLICYACTION_DROP_BLOCK);
     BSL_Variant_SetInt64(BSLP_PolicyRule_AddOption(&rule_17, BSLX_BIB_OPT_SHA_VARIANT), RFC9173_BIB_SHA_HMAC512);
     BSL_Variant_SetInt64(BSLP_PolicyRule_AddOption(&rule_17, BSLX_BIB_OPT_SCOPE), 0);
     BSL_Variant_SetTextstr(BSLP_PolicyRule_AddOption(&rule_17, BSLX_BIB_OPT_KEY_ID), RFC9173_EXAMPLE_A1_KEY);
@@ -277,8 +280,9 @@ void setUp(void)
     BSLP_PolicyPredicate_t predicate_18;
     BSLP_PolicyPredicate_InitFrom(&predicate_18, BSL_POLICYLOCATION_APPIN, "*:**", "*:**", "ipn:*.1.2");
     BSLP_PolicyRule_t rule_18;
-    BSLP_PolicyRule_InitFrom(&rule_18, "VERIFY BIB OVER PAYLOAD AT APPIN FILTER(DEST=ipn:1.2)", 1, BSL_SECROLE_VERIFIER,
-                             BSL_SECBLOCKTYPE_BIB, BSL_BLOCK_TYPE_PAYLOAD, BSL_POLICYACTION_DROP_BUNDLE);
+    BSLP_PolicyRule_InitFrom(&rule_18, 18, "VERIFY BIB OVER PAYLOAD AT APPIN FILTER(DEST=ipn:1.2)", 1,
+                             BSL_SECROLE_VERIFIER, BSL_SECBLOCKTYPE_BIB, BSL_BLOCK_TYPE_PAYLOAD,
+                             BSL_POLICYACTION_DROP_BUNDLE);
     BSL_Variant_SetInt64(BSLP_PolicyRule_AddOption(&rule_18, BSLX_BIB_OPT_SHA_VARIANT), RFC9173_BIB_SHA_HMAC512);
     BSL_Variant_SetInt64(BSLP_PolicyRule_AddOption(&rule_18, BSLX_BIB_OPT_SCOPE), 0);
     BSL_Variant_SetTextstr(BSLP_PolicyRule_AddOption(&rule_18, BSLX_BIB_OPT_KEY_ID), RFC9173_EXAMPLE_A2_KEY);
@@ -289,8 +293,9 @@ void setUp(void)
     BSLP_PolicyPredicate_t predicate_19;
     BSLP_PolicyPredicate_InitFrom(&predicate_19, BSL_POLICYLOCATION_APPIN, "*:**", "*:**", "ipn:*.1.3");
     BSLP_PolicyRule_t rule_19;
-    BSLP_PolicyRule_InitFrom(&rule_19, "VERIFY BIB OVER PAYLOAD AT APPIN FILTER(DEST=ipn:1.3)", 1, BSL_SECROLE_VERIFIER,
-                             BSL_SECBLOCKTYPE_BIB, BSL_BLOCK_TYPE_PAYLOAD, BSL_POLICYACTION_DROP_BLOCK);
+    BSLP_PolicyRule_InitFrom(&rule_19, 19, "VERIFY BIB OVER PAYLOAD AT APPIN FILTER(DEST=ipn:1.3)", 1,
+                             BSL_SECROLE_VERIFIER, BSL_SECBLOCKTYPE_BIB, BSL_BLOCK_TYPE_PAYLOAD,
+                             BSL_POLICYACTION_DROP_BLOCK);
     BSL_Variant_SetInt64(BSLP_PolicyRule_AddOption(&rule_19, BSLX_BIB_OPT_SHA_VARIANT), RFC9173_BIB_SHA_HMAC512);
     BSL_Variant_SetInt64(BSLP_PolicyRule_AddOption(&rule_19, BSLX_BIB_OPT_SCOPE), 0);
     BSL_Variant_SetTextstr(BSLP_PolicyRule_AddOption(&rule_19, BSLX_BIB_OPT_KEY_ID), RFC9173_EXAMPLE_A2_KEY);
@@ -301,8 +306,9 @@ void setUp(void)
     BSLP_PolicyPredicate_t predicate_20;
     BSLP_PolicyPredicate_InitFrom(&predicate_20, BSL_POLICYLOCATION_APPIN, "*:**", "*:**", "ipn:*.1.4");
     BSLP_PolicyRule_t rule_20;
-    BSLP_PolicyRule_InitFrom(&rule_20, "VERIFY BIB OVER PAYLOAD AT APPIN FILTER(DEST=ipn:1.4)", 1, BSL_SECROLE_VERIFIER,
-                             BSL_SECBLOCKTYPE_BIB, BSL_BLOCK_TYPE_PAYLOAD, BSL_POLICYACTION_NOTHING);
+    BSLP_PolicyRule_InitFrom(&rule_20, 20, "VERIFY BIB OVER PAYLOAD AT APPIN FILTER(DEST=ipn:1.4)", 1,
+                             BSL_SECROLE_VERIFIER, BSL_SECBLOCKTYPE_BIB, BSL_BLOCK_TYPE_PAYLOAD,
+                             BSL_POLICYACTION_NOTHING);
     BSL_Variant_SetInt64(BSLP_PolicyRule_AddOption(&rule_20, BSLX_BIB_OPT_SHA_VARIANT), RFC9173_BIB_SHA_HMAC512);
     BSL_Variant_SetInt64(BSLP_PolicyRule_AddOption(&rule_20, BSLX_BIB_OPT_SCOPE), 0);
     BSL_Variant_SetTextstr(BSLP_PolicyRule_AddOption(&rule_20, BSLX_BIB_OPT_KEY_ID), RFC9173_EXAMPLE_A2_KEY);
@@ -314,8 +320,9 @@ void setUp(void)
     BSLP_PolicyPredicate_t predicate_21;
     BSLP_PolicyPredicate_InitFrom(&predicate_21, BSL_POLICYLOCATION_APPIN, "*:**", "*:**", "ipn:*.1.5");
     BSLP_PolicyRule_t rule_21;
-    BSLP_PolicyRule_InitFrom(&rule_21, "VERIFY BCB OVER PAYLOAD AT APPIN FILTER(DEST=ipn:1.5)", 2, BSL_SECROLE_VERIFIER,
-                             BSL_SECBLOCKTYPE_BCB, BSL_BLOCK_TYPE_PAYLOAD, BSL_POLICYACTION_DROP_BLOCK);
+    BSLP_PolicyRule_InitFrom(&rule_21, 21, "VERIFY BCB OVER PAYLOAD AT APPIN FILTER(DEST=ipn:1.5)", 2,
+                             BSL_SECROLE_VERIFIER, BSL_SECBLOCKTYPE_BCB, BSL_BLOCK_TYPE_PAYLOAD,
+                             BSL_POLICYACTION_DROP_BLOCK);
     BSL_Variant_SetTextstr(BSLP_PolicyRule_AddOption(&rule_21, BSLX_BCB_OPT_KEY_ID), RFC9173_EXAMPLE_A2_KEY);
     BSL_Variant_SetBytestr(BSLP_PolicyRule_AddOption(&rule_21, BSLX_BCB_OPT_WRAPPED_KEY), wrapkey_data);
     BSL_Variant_SetInt64(BSLP_PolicyRule_AddOption(&rule_21, BSLX_BCB_OPT_AES_VARIANT),
@@ -327,8 +334,9 @@ void setUp(void)
     BSLP_PolicyPredicate_t predicate_22;
     BSLP_PolicyPredicate_InitFrom(&predicate_22, BSL_POLICYLOCATION_APPIN, "*:**", "*:**", "ipn:*.1.6");
     BSLP_PolicyRule_t rule_22;
-    BSLP_PolicyRule_InitFrom(&rule_22, "VERIFY BCB OVER PAYLOAD AT APPIN FILTER(DEST=ipn:1.6)", 2, BSL_SECROLE_VERIFIER,
-                             BSL_SECBLOCKTYPE_BCB, BSL_BLOCK_TYPE_PAYLOAD, BSL_POLICYACTION_DROP_BUNDLE);
+    BSLP_PolicyRule_InitFrom(&rule_22, 22, "VERIFY BCB OVER PAYLOAD AT APPIN FILTER(DEST=ipn:1.6)", 2,
+                             BSL_SECROLE_VERIFIER, BSL_SECBLOCKTYPE_BCB, BSL_BLOCK_TYPE_PAYLOAD,
+                             BSL_POLICYACTION_DROP_BUNDLE);
     BSL_Variant_SetTextstr(BSLP_PolicyRule_AddOption(&rule_22, BSLX_BCB_OPT_KEY_ID), RFC9173_EXAMPLE_A1_KEY);
     BSL_Variant_SetBytestr(BSLP_PolicyRule_AddOption(&rule_22, BSLX_BCB_OPT_WRAPPED_KEY), wrapkey_data);
     BSL_Variant_SetInt64(BSLP_PolicyRule_AddOption(&rule_22, BSLX_BCB_OPT_AES_VARIANT),
@@ -340,8 +348,9 @@ void setUp(void)
     BSLP_PolicyPredicate_t predicate_23;
     BSLP_PolicyPredicate_InitFrom(&predicate_23, BSL_POLICYLOCATION_APPIN, "*:**", "*:**", "ipn:*.1.7");
     BSLP_PolicyRule_t rule_23;
-    BSLP_PolicyRule_InitFrom(&rule_23, "VERIFY BCB OVER PAYLOAD AT APPIN FILTER(DEST=ipn:1.7)", 2, BSL_SECROLE_VERIFIER,
-                             BSL_SECBLOCKTYPE_BCB, BSL_BLOCK_TYPE_PAYLOAD, BSL_POLICYACTION_DROP_BLOCK);
+    BSLP_PolicyRule_InitFrom(&rule_23, 23, "VERIFY BCB OVER PAYLOAD AT APPIN FILTER(DEST=ipn:1.7)", 2,
+                             BSL_SECROLE_VERIFIER, BSL_SECBLOCKTYPE_BCB, BSL_BLOCK_TYPE_PAYLOAD,
+                             BSL_POLICYACTION_DROP_BLOCK);
     BSL_Variant_SetTextstr(BSLP_PolicyRule_AddOption(&rule_23, BSLX_BCB_OPT_KEY_ID), RFC9173_EXAMPLE_A1_KEY);
     BSL_Variant_SetBytestr(BSLP_PolicyRule_AddOption(&rule_23, BSLX_BCB_OPT_WRAPPED_KEY), wrapkey_data);
     BSL_Variant_SetInt64(BSLP_PolicyRule_AddOption(&rule_23, BSLX_BCB_OPT_AES_VARIANT),
@@ -353,8 +362,9 @@ void setUp(void)
     BSLP_PolicyPredicate_t predicate_24;
     BSLP_PolicyPredicate_InitFrom(&predicate_24, BSL_POLICYLOCATION_APPIN, "*:**", "*:**", "ipn:*.1.8");
     BSLP_PolicyRule_t rule_24;
-    BSLP_PolicyRule_InitFrom(&rule_24, "VERIFY BCB OVER PAYLOAD AT APPIN FILTER(DEST=ipn:1.8)", 2, BSL_SECROLE_VERIFIER,
-                             BSL_SECBLOCKTYPE_BCB, BSL_BLOCK_TYPE_PAYLOAD, BSL_POLICYACTION_NOTHING);
+    BSLP_PolicyRule_InitFrom(&rule_24, 24, "VERIFY BCB OVER PAYLOAD AT APPIN FILTER(DEST=ipn:1.8)", 2,
+                             BSL_SECROLE_VERIFIER, BSL_SECBLOCKTYPE_BCB, BSL_BLOCK_TYPE_PAYLOAD,
+                             BSL_POLICYACTION_NOTHING);
     BSL_Variant_SetTextstr(BSLP_PolicyRule_AddOption(&rule_24, BSLX_BCB_OPT_KEY_ID), RFC9173_EXAMPLE_A1_KEY);
     BSL_Variant_SetBytestr(BSLP_PolicyRule_AddOption(&rule_24, BSLX_BCB_OPT_WRAPPED_KEY), wrapkey_data);
     BSL_Variant_SetInt64(BSLP_PolicyRule_AddOption(&rule_24, BSLX_BCB_OPT_AES_VARIANT),
@@ -368,7 +378,7 @@ void setUp(void)
     BSLP_PolicyPredicate_t predicate_25a;
     BSLP_PolicyPredicate_InitFrom(&predicate_25a, BSL_POLICYLOCATION_APPIN, "*:**", "*:**", "ipn:*.1.9");
     BSLP_PolicyRule_t rule_25a;
-    BSLP_PolicyRule_InitFrom(&rule_25a, "VERIFY BIB OVER PAYLOAD AT APPIN FILTER(DEST=ipn:1.9)", 1,
+    BSLP_PolicyRule_InitFrom(&rule_25a, 25, "VERIFY BIB OVER PAYLOAD AT APPIN FILTER(DEST=ipn:1.9)", 1,
                              BSL_SECROLE_VERIFIER, BSL_SECBLOCKTYPE_BIB, BSL_BLOCK_TYPE_PAYLOAD,
                              BSL_POLICYACTION_DROP_BLOCK);
     BSL_Variant_SetInt64(BSLP_PolicyRule_AddOption(&rule_25a, BSLX_BIB_OPT_SHA_VARIANT), RFC9173_BIB_SHA_HMAC512);
@@ -380,7 +390,7 @@ void setUp(void)
     BSLP_PolicyPredicate_t predicate_25b;
     BSLP_PolicyPredicate_InitFrom(&predicate_25b, BSL_POLICYLOCATION_APPIN, "*:**", "*:**", "ipn:*.1.9");
     BSLP_PolicyRule_t rule_25b;
-    BSLP_PolicyRule_InitFrom(&rule_25b, "VERIFY BCB OVER PAYLOAD AT APPIN FILTER(DEST=ipn:1.9)", 2,
+    BSLP_PolicyRule_InitFrom(&rule_25b, 125, "VERIFY BCB OVER PAYLOAD AT APPIN FILTER(DEST=ipn:1.9)", 2,
                              BSL_SECROLE_VERIFIER, BSL_SECBLOCKTYPE_BCB, BSL_BLOCK_TYPE_PAYLOAD,
                              BSL_POLICYACTION_DROP_BLOCK);
     BSL_Variant_SetTextstr(BSLP_PolicyRule_AddOption(&rule_25b, BSLX_BCB_OPT_KEY_ID), RFC9173_EXAMPLE_A2_KEY);
@@ -390,12 +400,30 @@ void setUp(void)
     BSL_Variant_SetInt64(BSLP_PolicyRule_AddOption(&rule_25b, BSLX_BCB_OPT_USE_KEY_WRAP), 1);
     BSLP_PolicyProvider_AddRule(policy, &rule_25b, &predicate_25b);
 
+    // APPIN, DEST=ipn:1.10, ACCEPTOR, BIB, PAYLOAD, DROP BLOCK
+    // APPIN, DEST=ipn:1.10, VERIF, BCB, PAYLOAD, DROP BLOCK
+    BSLP_PolicyPredicate_t predicate_26a;
+    BSLP_PolicyPredicate_InitFrom(&predicate_26a, BSL_POLICYLOCATION_APPIN, "*:**", "*:**", "ipn:*.1.10");
+    BSLP_PolicyRule_t rule_26a;
+    BSLP_PolicyRule_InitFrom(&rule_26a, 26, "ACCEPT BIB OVER PAYLOAD AT APPIN FILTER(DEST=ipn:1.10)", 1,
+                             BSL_SECROLE_ACCEPTOR, BSL_SECBLOCKTYPE_BIB, BSL_BLOCK_TYPE_PAYLOAD,
+                             BSL_POLICYACTION_DROP_BLOCK);
+    BSLP_PolicyProvider_AddRule(policy, &rule_26a, &predicate_26a);
+
+    BSLP_PolicyPredicate_t predicate_26b;
+    BSLP_PolicyPredicate_InitFrom(&predicate_26b, BSL_POLICYLOCATION_APPIN, "*:**", "*:**", "ipn:*.1.10");
+    BSLP_PolicyRule_t rule_26b;
+    BSLP_PolicyRule_InitFrom(&rule_26b, 126, "VERIFY BCB OVER PAYLOAD AT APPIN FILTER(DEST=ipn:1.10)", 2,
+                             BSL_SECROLE_VERIFIER, BSL_SECBLOCKTYPE_BCB, BSL_BLOCK_TYPE_PAYLOAD,
+                             BSL_POLICYACTION_DROP_BLOCK);
+    BSLP_PolicyProvider_AddRule(policy, &rule_26b, &predicate_26b);
+
     // BSL 6
     BSLP_PolicyPredicate_t predicate_bsl_6;
     BSLP_PolicyPredicate_InitFrom(&predicate_bsl_6, BSL_POLICYLOCATION_CLOUT, "*:**", "*:**", "ipn:*.0.6");
     BSLP_PolicyRule_t rule_bsl_6;
     BSLP_PolicyRule_InitFrom(
-        &rule_bsl_6, "SOURCE BIB OVER PAYLOAD AT CLOUT FILTER(DEST=ipn:0.6) WITH POLICY DROP BLOCK", 1,
+        &rule_bsl_6, 106, "SOURCE BIB OVER PAYLOAD AT CLOUT FILTER(DEST=ipn:0.6) WITH POLICY DROP BLOCK", 1,
         BSL_SECROLE_SOURCE, BSL_SECBLOCKTYPE_BIB, BSL_BLOCK_TYPE_PAYLOAD, BSL_POLICYACTION_DROP_BLOCK);
     BSL_Variant_SetInt64(BSLP_PolicyRule_AddOption(&rule_bsl_6, BSLX_BIB_OPT_SHA_VARIANT), RFC9173_BIB_SHA_HMAC512);
     BSL_Variant_SetInt64(BSLP_PolicyRule_AddOption(&rule_bsl_6, BSLX_BIB_OPT_SCOPE), 0);
@@ -407,7 +435,7 @@ void setUp(void)
     BSLP_PolicyPredicate_t predicate_bsl_32a;
     BSLP_PolicyPredicate_InitFrom(&predicate_bsl_32a, BSL_POLICYLOCATION_CLOUT, "*:**", "*:**", "ipn:*.3.2");
     BSLP_PolicyRule_t rule_bsl_32a;
-    BSLP_PolicyRule_InitFrom(&rule_bsl_32a, "SOURCE BCB OVER PAYLOAD AT CLOUT FILTER(DEST=ipn:3.2)", 2,
+    BSLP_PolicyRule_InitFrom(&rule_bsl_32a, 32, "SOURCE BCB OVER PAYLOAD AT CLOUT FILTER(DEST=ipn:3.2)", 2,
                              BSL_SECROLE_SOURCE, BSL_SECBLOCKTYPE_BCB, BSL_BLOCK_TYPE_PAYLOAD,
                              BSL_POLICYACTION_DROP_BLOCK);
     BSL_Variant_SetTextstr(BSLP_PolicyRule_AddOption(&rule_bsl_32a, BSLX_BCB_OPT_KEY_ID), RFC9173_EXAMPLE_A2_KEY);
@@ -420,8 +448,8 @@ void setUp(void)
     BSLP_PolicyPredicate_t predicate_bsl_32b;
     BSLP_PolicyPredicate_InitFrom(&predicate_bsl_32b, BSL_POLICYLOCATION_CLOUT, "*:**", "*:**", "ipn:*.3.2");
     BSLP_PolicyRule_t rule_bsl_32b;
-    BSLP_PolicyRule_InitFrom(&rule_bsl_32b, "SOURCE BCB OVER BIB AT CLOUT FILTER(DEST=ipn:3.2)", 2, BSL_SECROLE_SOURCE,
-                             BSL_SECBLOCKTYPE_BCB, BSL_BLOCK_TYPE_BIB, BSL_POLICYACTION_DROP_BLOCK);
+    BSLP_PolicyRule_InitFrom(&rule_bsl_32b, 132, "SOURCE BCB OVER BIB AT CLOUT FILTER(DEST=ipn:3.2)", 2,
+                             BSL_SECROLE_SOURCE, BSL_SECBLOCKTYPE_BCB, BSL_BLOCK_TYPE_BIB, BSL_POLICYACTION_DROP_BLOCK);
     BSL_Variant_SetTextstr(BSLP_PolicyRule_AddOption(&rule_bsl_32b, BSLX_BCB_OPT_KEY_ID), RFC9173_EXAMPLE_A2_KEY);
     BSL_Variant_SetInt64(BSLP_PolicyRule_AddOption(&rule_bsl_32b, BSLX_BCB_OPT_AES_VARIANT),
                          RFC9173_BCB_AES_VARIANT_A128GCM);
@@ -439,16 +467,17 @@ void tearDown(void)
     BSL_SecurityActionSet_Deinit(&action_set);
 }
 
-#define TEST_BOTH_BIB_BCB 99
+#define TEST_BIB_ACCEPTOR_BCB_VERIFIER 98
+#define TEST_BOTH_BIB_BCB              99
 
 TEST_CASE(BSL_POLICYLOCATION_CLIN, "ipn:1.1", NULL, NULL, BSL_SECROLE_ACCEPTOR, BSL_SECBLOCKTYPE_BIB,
           BSL_BLOCK_TYPE_PAYLOAD, BSL_POLICYACTION_DROP_BLOCK, true, 1, 1) // PASS
 TEST_CASE(BSL_POLICYLOCATION_CLIN, "ipn:1.2", NULL, NULL, BSL_SECROLE_ACCEPTOR, BSL_SECBLOCKTYPE_BIB,
           BSL_BLOCK_TYPE_PAYLOAD, BSL_POLICYACTION_DROP_BUNDLE, false, 1, 1) // PASS
-// TEST_CASE(BSL_POLICYLOCATION_CLIN, "ipn:1.3", NULL, NULL, BSL_SECROLE_ACCEPTOR, BSL_SECBLOCKTYPE_BIB,
-// BSL_BLOCK_TYPE_PAYLOAD, BSL_POLICYACTION_DROP_BLOCK, false, 1, 1) // FAIL pending #13
-// TEST_CASE(BSL_POLICYLOCATION_CLIN, "ipn:1.4", NULL, NULL, BSL_SECROLE_ACCEPTOR, BSL_SECBLOCKTYPE_BIB,
-// BSL_BLOCK_TYPE_PAYLOAD, BSL_POLICYACTION_NOTHING, false, 1, 1) // FAIL pending #13
+TEST_CASE(BSL_POLICYLOCATION_CLIN, "ipn:1.3", NULL, NULL, BSL_SECROLE_ACCEPTOR, BSL_SECBLOCKTYPE_BIB,
+          BSL_BLOCK_TYPE_PAYLOAD, BSL_POLICYACTION_DROP_BLOCK, false, 1, 1) // PASS
+TEST_CASE(BSL_POLICYLOCATION_CLIN, "ipn:1.4", NULL, NULL, BSL_SECROLE_ACCEPTOR, BSL_SECBLOCKTYPE_BIB,
+          BSL_BLOCK_TYPE_PAYLOAD, BSL_POLICYACTION_NOTHING, false, 1, 1) // PASS
 TEST_CASE(BSL_POLICYLOCATION_CLIN, "ipn:1.5", NULL, NULL, BSL_SECROLE_ACCEPTOR, BSL_SECBLOCKTYPE_BCB,
           BSL_BLOCK_TYPE_PAYLOAD, BSL_POLICYACTION_DROP_BLOCK, true, 1, 1) // PASS
 TEST_CASE(BSL_POLICYLOCATION_CLIN, "ipn:1.6", NULL, NULL, BSL_SECROLE_ACCEPTOR, BSL_SECBLOCKTYPE_BCB,
@@ -481,14 +510,23 @@ TEST_CASE(BSL_POLICYLOCATION_APPIN, NULL, "ipn:1.7", NULL, BSL_SECROLE_VERIFIER,
           BSL_BLOCK_TYPE_PAYLOAD, BSL_POLICYACTION_DROP_BLOCK, false, 1, 1) // PASS
 TEST_CASE(BSL_POLICYLOCATION_APPIN, NULL, "ipn:1.8", NULL, BSL_SECROLE_VERIFIER, BSL_SECBLOCKTYPE_BCB,
           BSL_BLOCK_TYPE_PAYLOAD, BSL_POLICYACTION_NOTHING, false, 1, 1) // PASS
-// TEST_CASE(BSL_POLICYLOCATION_APPIN, NULL, "ipn:1.9", NULL, BSL_SECROLE_VERIFIER, 99, BSL_BLOCK_TYPE_PAYLOAD,
-// BSL_POLICYACTION_DROP_BLOCK, true, 2, 2) // FAIL
+TEST_CASE(BSL_POLICYLOCATION_APPIN, NULL, "ipn:1.9", NULL, BSL_SECROLE_VERIFIER, 99, BSL_BLOCK_TYPE_PAYLOAD,
+          BSL_POLICYACTION_DROP_BLOCK, true, 2, 0) // PASS
+TEST_CASE(BSL_POLICYLOCATION_APPIN, NULL, "ipn:1.10", NULL, BSL_SECROLE_VERIFIER, 98, BSL_BLOCK_TYPE_PAYLOAD,
+          BSL_POLICYACTION_DROP_BLOCK, true, 2, 0) // PASS
+/**
+ * BSL_41, BSL_64, BSL_71, and BSL_72 are satisfied by this
+ */
 void test_comprehensive(BSL_PolicyLocation_e policy_loc, const char *src_eid, const char *dest_eid,
                         const char *secsrc_eid, BSL_SecRole_e sec_role, int sec_block_type, uint8_t target_block,
                         BSL_PolicyAction_e policy_act, bool good_key, int sec_blks_ct, int expected_act_ct)
 {
     BSL_PrimaryBlock_t primary_block;
     BSL_TlmCounters_t  tlm = BSL_TLM_COUNTERS_ZERO;
+
+    const bool uses_bib_bcb_bundle =
+        (sec_block_type == TEST_BOTH_BIB_BCB) || (sec_block_type == TEST_BIB_ACCEPTOR_BCB_VERIFIER);
+    const bool expect_blocked_action = (sec_role == BSL_SECROLE_VERIFIER) && uses_bib_bcb_bundle;
 
     int query_result = -1;
     int apply_result = -1;
@@ -519,7 +557,7 @@ void test_comprehensive(BSL_PolicyLocation_e policy_loc, const char *src_eid, co
                 0, BSL_TestUtils_LoadBundleFromCBOR(&LocalTestCtx, RFC9173_TestVectors_AppendixA2.hex_bundle_bcb));
         }
     }
-    else if (sec_block_type == TEST_BOTH_BIB_BCB)
+    else if (uses_bib_bcb_bundle)
     {
         if (sec_role == BSL_SECROLE_SOURCE)
         {
@@ -598,7 +636,7 @@ void test_comprehensive(BSL_PolicyLocation_e policy_loc, const char *src_eid, co
                 }
                 else if (policy_act == BSL_POLICYACTION_DROP_BUNDLE)
                 {
-                    TEST_ASSERT_EQUAL(false, ((MockBPA_Bundle_t *)LocalTestCtx.mock_bpa_ctr.bundle_ref.data)->retain);
+                    TEST_ASSERT_EQUAL(false, LocalTestCtx.mock_bpa_ctr.bundle->retain);
                 }
             }
             BSL_PrimaryBlock_deinit(&primary_block);
@@ -618,12 +656,17 @@ void test_comprehensive(BSL_PolicyLocation_e policy_loc, const char *src_eid, co
 
             BSL_SeqReader_t *reader_before =
                 BSL_BundleCtx_ReadBTSD(&LocalTestCtx.mock_bpa_ctr.bundle_ref, target_block);
+            TEST_ASSERT_NOT_NULL(reader_before);
             BSL_SeqReader_Get(reader_before, btsd_buf_before, &buf_sz_before);
 
             query_result = BSL_API_QuerySecurity(&LocalTestCtx.bsl, &action_set, &LocalTestCtx.mock_bpa_ctr.bundle_ref,
                                                  policy_loc);
             TEST_ASSERT_EQUAL(0, query_result);
             TEST_ASSERT_EQUAL(expected_act_ct, BSL_SecurityActionSet_CountOperations(&action_set));
+            if (expect_blocked_action)
+            {
+                TEST_ASSERT_EQUAL(0, BSL_SecurityActionSet_CountActions(&action_set));
+            }
 
             apply_result = BSL_API_ApplySecurity(&LocalTestCtx.bsl, &LocalTestCtx.mock_bpa_ctr.bundle_ref, &action_set);
             TEST_ASSERT_EQUAL(0, apply_result);
@@ -645,8 +688,8 @@ void test_comprehensive(BSL_PolicyLocation_e policy_loc, const char *src_eid, co
                     }
                 }
 
-                // Verify BCB verification did not modify target BTSD
-                if (sec_block_type == BSL_SECBLOCKTYPE_BCB)
+                // Verify target BTSD was not modified
+                if ((sec_block_type == BSL_SECBLOCKTYPE_BCB) || expect_blocked_action)
                 {
                     BSL_CanonicalBlock_t blk_after;
                     TEST_ASSERT_EQUAL(0, BSL_BundleCtx_GetBlockMetadata(&LocalTestCtx.mock_bpa_ctr.bundle_ref,
@@ -656,13 +699,21 @@ void test_comprehensive(BSL_PolicyLocation_e policy_loc, const char *src_eid, co
 
                     BSL_SeqReader_t *reader_after =
                         BSL_BundleCtx_ReadBTSD(&LocalTestCtx.mock_bpa_ctr.bundle_ref, target_block);
+                    TEST_ASSERT_NOT_NULL(reader_after);
                     BSL_SeqReader_Get(reader_after, btsd_buf_after, &buf_sz_after);
 
                     TEST_ASSERT_EQUAL(buf_sz_after, buf_sz_before);
                     TEST_ASSERT_EQUAL_HEX8_ARRAY(btsd_buf_after, btsd_buf_before, buf_sz_after);
 
                     TEST_ASSERT_EQUAL(0, BSL_LibCtx_AccumulateTlmCounters(&LocalTestCtx.bsl, &tlm));
-                    TEST_ASSERT_NOT_EQUAL(0, tlm.counters[BSL_TLM_SECOP_VERIFIER_COUNT]);
+                    if (expect_blocked_action)
+                    {
+                        TEST_ASSERT_EQUAL(0, tlm.counters[BSL_TLM_SECOP_VERIFIER_COUNT]);
+                    }
+                    else
+                    {
+                        TEST_ASSERT_NOT_EQUAL(0, tlm.counters[BSL_TLM_SECOP_VERIFIER_COUNT]);
+                    }
 
                     BSL_SeqReader_Destroy(reader_after);
                 }
@@ -701,7 +752,7 @@ void test_comprehensive(BSL_PolicyLocation_e policy_loc, const char *src_eid, co
                 }
                 else if (policy_act == BSL_POLICYACTION_DROP_BUNDLE)
                 {
-                    TEST_ASSERT_EQUAL(false, ((MockBPA_Bundle_t *)LocalTestCtx.mock_bpa_ctr.bundle_ref.data)->retain);
+                    TEST_ASSERT_EQUAL(false, LocalTestCtx.mock_bpa_ctr.bundle->retain);
                 }
             }
 
@@ -784,7 +835,7 @@ void n_test_BSL_6(void)
     query_result = BSL_API_QuerySecurity(&LocalTestCtx.bsl, &action_set, &LocalTestCtx.mock_bpa_ctr.bundle_ref,
                                          BSL_POLICYLOCATION_CLOUT);
     TEST_ASSERT_EQUAL(0, query_result);
-    TEST_ASSERT_EQUAL(1, action_set.action_count);
+    TEST_ASSERT_EQUAL(1, BSL_SecActionList_size(action_set.actions));
     TEST_ASSERT_EQUAL(1, BSL_SecurityAction_CountSecOpers(BSL_SecurityActionSet_GetActionAtIndex(&action_set, 0)));
 
     apply_result = BSL_API_ApplySecurity(&LocalTestCtx.bsl, &LocalTestCtx.mock_bpa_ctr.bundle_ref, &action_set);
@@ -851,4 +902,15 @@ void test_BSL_32(void)
     TEST_ASSERT_EQUAL(12, res_blk.type_code);
 
     BSL_PrimaryBlock_deinit(&primary_block);
+}
+
+void test_UnregisterPolicyProvider(void)
+{
+    const BSL_PolicyDesc_t *desc = BSL_PolicyDict_get(LocalTestCtx.bsl.policy_reg, BSL_SAMPLE_PP_ID);
+    TEST_ASSERT_NOT_NULL(desc);
+
+    TEST_ASSERT_EQUAL(BSL_SUCCESS, BSL_API_DeregisterPolicyProvider(&LocalTestCtx.bsl, BSL_SAMPLE_PP_ID));
+
+    desc = BSL_PolicyDict_get(LocalTestCtx.bsl.policy_reg, BSL_SAMPLE_PP_ID);
+    TEST_ASSERT_NULL(desc);
 }
