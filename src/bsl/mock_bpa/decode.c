@@ -290,7 +290,10 @@ int bsl_mock_decode_primary(QCBORDecodeContext *dec, MockBPA_PrimaryBlock_t *blk
         return 4;
     }
 
-    BSL_Data_Resize(&blk->encoded, end - begin);
+    if (BSL_Data_Resize(&blk->encoded, end - begin) != BSL_SUCCESS)
+    {
+        return BSL_ERR_FAILURE;
+    }
     memcpy(blk->encoded.ptr, (const uint8_t *)buf.ptr + begin, blk->encoded.len);
 
     return 0;
@@ -337,9 +340,11 @@ int bsl_mock_decode_canonical(QCBORDecodeContext *dec, MockBPA_CanonicalBlock_t 
         if (blk->btsd_len > 0)
         {
             blk->btsd = BSL_malloc(view.len);
-            // GCOV_EXCL_START
-            ASSERT_ARG_NONNULL(blk->btsd);
-            // GCOV_EXCL_STOP
+            if (!blk->btsd)
+            {
+                blk->btsd_len = 0;
+                return BSL_ERR_FAILURE;
+            }
             memcpy(blk->btsd, view.ptr, view.len);
         }
     }
@@ -426,6 +431,12 @@ int bsl_mock_decode_bundle(QCBORDecodeContext *dec, MockBPA_Bundle_t *bundle)
         if (blk->blk_type == 0)
         {
             BSL_LOG_ERR("Invalid block type 0 on block number %" PRIu64, blk->blk_num);
+            MockBPA_CanonicalBlockPtr_release(blk_ptr);
+            return 3;
+        }
+        if (blk->blk_type == 1 && blk->blk_num != 1)
+        {
+            BSL_LOG_ERR("Payload block must have block number 1");
             MockBPA_CanonicalBlockPtr_release(blk_ptr);
             return 3;
         }

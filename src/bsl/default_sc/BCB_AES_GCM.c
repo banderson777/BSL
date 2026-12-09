@@ -114,13 +114,13 @@ static int BSLX_BCB_Decrypt(BSLX_BCB_t *bcb_context)
     // Key must have been set (this feeds the key encryption key)
     CHK_PRECONDITION(bcb_context->key_id.ptr != NULL);
 
-    // Must have an auth tag for us to verify
+    // RFC 9173 section 4.4.1 requires a full 128-bit detached authentication tag.
     CHK_PRECONDITION(!bcb_context->authtag_result_present || bcb_context->authtag.ptr != NULL);
-    CHK_PRECONDITION(!bcb_context->authtag_result_present || bcb_context->authtag.len > 0);
+    CHK_PRECONDITION(!bcb_context->authtag_result_present || bcb_context->authtag.len == 16);
 
     // Init Vector must come in from the block params
     CHK_PRECONDITION(bcb_context->iv.ptr != NULL);
-    CHK_PRECONDITION(bcb_context->iv.len > 0);
+    CHK_PRECONDITION(bcb_context->iv.len >= 8 && bcb_context->iv.len <= 16);
 
     BSL_Crypto_KeyHandle_t key_id_handle;
     BSL_Crypto_KeyHandle_t cipher_key;
@@ -176,7 +176,7 @@ static int BSLX_BCB_Decrypt(BSLX_BCB_t *bcb_context)
     }
 
     size_t btsd_len = bcb_context->target_block.btsd_len;
-    if (!bcb_context->authtag_result_present)
+    if (retval == BSL_SUCCESS && !bcb_context->authtag_result_present)
     {
         size_t tag_len = BSL_Cipher_TagLen(&cipher);
 
@@ -751,6 +751,7 @@ int BSLX_BCB_Execute(BSL_LibCtx_t *lib _U_, BSL_BundleRef_t *bundle, BSL_SecOper
         if (BSL_SUCCESS != sec_blk_res)
         {
             BSL_LOG_ERR("Failed to get security block");
+            BSLX_BCB_Deinit(&bcb_context);
             return BSL_ERR_HOST_CALLBACK_FAILED;
         }
     }

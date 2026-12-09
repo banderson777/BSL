@@ -117,7 +117,7 @@ void BSL_Data_InitMove(BSL_Data_t *data, BSL_Data_t *src);
  */
 void BSL_Data_Deinit(BSL_Data_t *data);
 
-/** Resize the data, copying if necessary.
+/** Resize the data, preserving the shared prefix and the original buffer on allocation failure.
  *
  * @param[in,out] data The data to resize, which must not be NULL.
  * @param[in] len The new total size.

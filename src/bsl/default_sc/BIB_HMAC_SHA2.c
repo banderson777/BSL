@@ -519,14 +519,13 @@ int BSLX_BIB_Execute(BSL_LibCtx_t *lib, BSL_BundleRef_t *bundle, BSL_SecOper_t *
         }
     }
 
-    const uint64_t sec_blk_num = BSL_SecOper_GetSecurityBlockNum(sec_oper);
-    if (BSL_SUCCESS != BSL_BundleCtx_GetBlockMetadata(bundle, sec_blk_num, &bib_context.sec_block))
+    if ((bib_context.ippt_scope & RFC9173_BIB_INTEGSCOPEFLAG_INC_SEC_HDR) &&
+        BSL_SUCCESS != BSL_BundleCtx_GetBlockMetadata(bundle, BSL_SecOper_GetSecurityBlockNum(sec_oper),
+                                                       &bib_context.sec_block))
     {
-        // It is somewhat anomalous to fail to get the security block;
-        // It should already have been created. However, when doing set-piece
-        // tests, it is possible. And it's not always needed for the security
-        // operation anyway. So for now, long a warning about it, but otherwise proceed.
-        BSL_LOG_WARNING("Failed to get security block data");
+        BSL_LOG_ERR("Failed to get security block data for the integrity scope");
+        BSLX_BIB_Deinit(&bib_context);
+        return BSL_ERR_HOST_CALLBACK_FAILED;
     }
 
     BSL_Data_t ippt_space = BSL_DATA_INIT_NULL;

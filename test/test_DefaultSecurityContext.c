@@ -517,3 +517,24 @@ void test_sec_accept_keyunwrap(bool bib)
 
 // /// @brief Purpose: Exercises BCB as a security acceptor with cryptographic mismatch
 // void test_DefaultSecuritContext_RFC9173_A2_BCB_Acceptor_Failure(void) {}
+
+/** Full scope requires the security header. Exercise callback failure with a payload-only bundle. */
+void test_full_scope_requires_security_metadata(void)
+{
+    TEST_ASSERT_EQUAL(BSL_SUCCESS, BSL_TestUtils_LoadBundleFromCBOR(
+        &LocalTestCtx, RFC9173_TestVectors_AppendixA1.hex_bundle_original));
+    BSL_BundleRef_t *ref = &LocalTestCtx.mock_bpa_ctr.bundle_ref;
+    BIBTestContext bib;
+    BIBTestContext_Init(&bib);
+    BSL_TestUtils_InitBIB_AppendixA1(&bib, BSL_SECROLE_SOURCE, RFC9173_EXAMPLE_A1_KEY);
+    BSL_Variant_SetInt64(BSL_SecOper_AddOption(&bib.sec_oper, BSLX_BIB_OPT_SCOPE), 7);
+    TEST_ASSERT_EQUAL(BSL_ERR_HOST_CALLBACK_FAILED, BSLX_BIB_Execute(&LocalTestCtx.bsl, ref, &bib.sec_oper));
+    BIBTestContext_Deinit(&bib);
+
+    BCBTestContext bcb;
+    BCBTestContext_Init(&bcb);
+    BSL_TestUtils_InitBCB_Appendix2(&bcb, BSL_SECROLE_SOURCE);
+    BSL_Variant_SetInt64(BSL_SecOper_AddOption(&bcb.sec_oper, BSLX_BCB_OPT_SCOPE), 7);
+    TEST_ASSERT_EQUAL(BSL_ERR_HOST_CALLBACK_FAILED, BSLX_BCB_Execute(&LocalTestCtx.bsl, ref, &bcb.sec_oper));
+    BCBTestContext_Deinit(&bcb);
+}

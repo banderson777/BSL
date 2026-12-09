@@ -112,21 +112,23 @@ int BSL_Data_CopyFrom(BSL_Data_t *data, size_t len, BSL_DataConstPtr_t src)
 
     if (len)
     {
-        if (!data->owned)
-        {
-            data->ptr   = NULL;
-            data->owned = true;
-        }
-        int ecode = BSL_Data_Resize(data, len);
-        if (ecode < 0)
+        /* A borrowed view needs owned storage even when its length already matches. */
+        BSL_Data_t fresh = BSL_DATA_INIT_NULL;
+        BSL_Data_t *dest = data->owned ? data : &fresh;
+        int ecode = BSL_Data_Resize(dest, len);
+        if (ecode != BSL_SUCCESS)
         {
             BSL_LOG_ERR("Failed to resize data to %zu bytes", len);
             return ecode;
         }
+        if (dest == &fresh)
+        {
+            BSL_Data_InitMove(data, &fresh);
+        }
     }
     else
     {
-        bsl_data_int_reset(data);
+        BSL_Data_Deinit(data);
     }
 
     if (data->ptr && src && len)
@@ -153,25 +155,18 @@ int BSL_Data_Resize(BSL_Data_t *data, size_t len)
         return BSL_SUCCESS;
     }
 
-    BSL_DataConstPtr_t need_cpy = NULL;
-    if (!data->owned)
-    {
-        need_cpy  = data->ptr;
-        data->ptr = NULL;
-    }
-    BSL_DataPtr_t got = BSL_realloc(data->ptr, len);
+    /* Leave the original owner or borrowed view intact if allocation fails. */
+    BSL_DataPtr_t got = BSL_realloc(data->owned ? data->ptr : NULL, len);
     // GCOV_EXCL_START
     if (UNLIKELY(!got))
     {
-        bsl_data_int_reset(data);
         BSL_LOG_CRIT("Failed to realloc");
         return BSL_ERR_INSUFFICIENT_SPACE;
     }
     // GCOV_EXCL_STOP
-    if (need_cpy)
+    if (!data->owned && data->ptr)
     {
-        // copy old data only when it was a view
-        memcpy(got, need_cpy, data->len);
+        memcpy(got, data->ptr, len < data->len ? len : data->len);
     }
 
     data->owned = true;
@@ -186,8 +181,9 @@ int BSL_Data_AppendFrom(BSL_Data_t *data, size_t len, BSL_DataConstPtr_t src)
     CHK_ARG_EXPR(len > 0);
     CHK_ARG_NONNULL(src);
 
+    if (len > SIZE_MAX - data->len) return BSL_ERR_INSUFFICIENT_SPACE;
     int ecode = 0;
-    if ((ecode = BSL_Data_Resize(data, data->len + len)) < 0)
+    if ((ecode = BSL_Data_Resize(data, data->len + len)) != BSL_SUCCESS)
     {
         return ecode;
     }

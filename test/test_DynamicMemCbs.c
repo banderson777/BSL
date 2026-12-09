@@ -35,6 +35,10 @@
 
 #include <unity.h>
 
+/* Faults are armed only around the allocation exercised by a test. */
+static size_t fail_malloc_size;
+static bool fail_realloc;
+
 static int malloc_cnt  = 0;
 static int realloc_cnt = 0;
 static int calloc_cnt  = 0;
@@ -47,13 +51,14 @@ static BSLP_PolicyProvider_t  *policy_provider;
 static void *malloc_test(size_t size)
 {
     malloc_cnt++;
+    if (fail_malloc_size && size == fail_malloc_size) return NULL;
     return malloc(size);
 }
 
 static void *realloc_test(void *ptr, size_t size)
 {
     realloc_cnt++;
-    return realloc(ptr, size);
+    return fail_realloc ? NULL : realloc(ptr, size);
 }
 
 static void *calloc_test(size_t nmemb, size_t size)
@@ -208,4 +213,43 @@ void test_dyn_mem_cbs_BSL_32(void)
     TEST_ASSERT_NOT_EQUAL(0, realloc_cnt);
     TEST_ASSERT_NOT_EQUAL(0, calloc_cnt);
     TEST_ASSERT_NOT_EQUAL(0, free_cnt);
+}
+
+/** A failed resize preserves owned bytes. Shrinking a view copies only the requested prefix. */
+void test_resize_and_copy_ownership(void)
+{
+    uint8_t bytes[] = {1, 2, 3, 4};
+    BSL_Data_t data = BSL_DATA_INIT_VIEW(bytes, sizeof(bytes));
+    TEST_ASSERT_EQUAL_INT(BSL_SUCCESS, BSL_Data_Resize(&data, 2));
+    TEST_ASSERT_TRUE(data.owned);
+    TEST_ASSERT_EQUAL_MEMORY(bytes, data.ptr, 2);
+    uint8_t *owned = data.ptr;
+    fail_realloc = true;
+    int status = BSL_Data_Resize(&data, 8);
+    fail_realloc = false;
+    TEST_ASSERT_NOT_EQUAL(BSL_SUCCESS, status);
+    TEST_ASSERT_EQUAL_PTR(owned, data.ptr);
+    TEST_ASSERT_EQUAL_UINT(2, data.len);
+    TEST_ASSERT_EQUAL_INT(BSL_SUCCESS, BSL_Data_CopyFrom(&data, 0, NULL));
+    TEST_ASSERT_NULL(data.ptr);
+    BSL_Data_InitView(&data, sizeof(bytes), bytes);
+    TEST_ASSERT_EQUAL_INT(BSL_SUCCESS, BSL_Data_CopyFrom(&data, sizeof(bytes), bytes));
+    TEST_ASSERT_TRUE(data.owned);
+    TEST_ASSERT_EQUAL_MEMORY(bytes, data.ptr, sizeof(bytes));
+    BSL_Data_Deinit(&data);
+}
+
+/** A canonical payload allocation failure is recoverable on the same bundle container. */
+void test_decode_recovers_after_payload_allocation_failure(void)
+{
+    mock_bpa_ctr_t ctr;
+    mock_bpa_ctr_init(&ctr);
+    TEST_ASSERT_EQUAL_INT(0, BSL_TestUtils_DecodeBase16_cstr(&ctr.encoded,
+        "9f88070000820282030482028201028202820000821903e81903e900850101000043010203ff"));
+    fail_malloc_size = 3;
+    int status = mock_bpa_ctr_decode(&ctr);
+    fail_malloc_size = 0;
+    TEST_ASSERT_NOT_EQUAL(0, status);
+    TEST_ASSERT_EQUAL_INT(0, mock_bpa_ctr_decode(&ctr));
+    mock_bpa_ctr_deinit(&ctr);
 }
