@@ -374,14 +374,14 @@ void BSL_AuthCtx_Deinit(BSL_AuthCtx_t *hmac_ctx);
  * 1. Initialize the generation context: BSL_SigCtxSign_Init()
  * 2. Add data to the context. This can be done with a flat buffer: BSL_SigCtxSign_DigestBuffer(),
  * or with a sequential reader: BSL_SigCtxSign_DigestSeq()
- * 3. Finalize the context to get final tag: BSL_SigCtxSign_Finalize()
+ * 3. Write the signature to the caller's output buffer with BSL_SigCtxSign_Finalize()
  * 4. Deinitialize the context: BSL_SigCtxSign_Deinit()
  *
  * To verify a digital signature over a string,
- * 1. Initialize the generation context: BSL_SigCtxVerify_Init()
+ * 1. Initialize a verification context with BSL_SigCtxVerify_Init()
  * 2. Add data to the context. This can be done with a flat buffer: BSL_SigCtxVerify_DigestBuffer(),
  * or with a sequential reader: BSL_SigCtxVerify_DigestSeq()
- * 3. Finalize the context to get final tag: BSL_SigCtxVerify_Finalize()
+ * 3. Pass the received signature to BSL_SigCtxVerify_Finalize() and check its return value
  * 4. Deinitialize the context: BSL_SigCtxVerify_Deinit()
  */
 ///@{
@@ -444,9 +444,9 @@ typedef struct BSL_SigCtx_s
 
 /**
  * Initialize signature context resources and set private key and variant.
- * @param[in,out] ctx pointer to hmac context struct to init and set
+ * @param[in,out] ctx signature context to initialize
  * @param[in] keyhandle handle for key to use.
- * The HMAC context keeps its own reference to this handle.
+ * The context acquires its own key reference and releases it during deinitialization.
  * @param variant Signature variant to use.
  * @param nonce_deterministic If true, the signature will use a deterministic
  * nonce for signing.
@@ -458,7 +458,7 @@ int BSL_SigCtxSign_Init(BSL_SigCtx_t *ctx, BSL_Crypto_KeyHandle_t keyhandle, BSL
 
 /**
  * Input data to signature context.
- * @param[in,out] ctx pointer to hmac context struct to add data to
+ * @param[in,out] ctx initialized signature context
  * @param[in] data buffer containing data to sign
  * @param data_len length of incoming data buffer, which is internally limited to INT_MAX
  * @return 0 if successful
@@ -483,16 +483,16 @@ int BSL_SigCtxSign_DigestSeq(BSL_SigCtx_t *ctx, BSL_SeqReader_t *reader);
 int BSL_SigCtxSign_Finalize(BSL_SigCtx_t *ctx, BSL_Data_t *signature);
 
 /**
- * Deinitialize context resources.
- * @param[in,out] ctx pointer to context struct to add data to
+ * Release the crypto backend state and the acquired key reference.
+ * @param[in,out] ctx context to clear
  */
 void BSL_SigCtxSign_Deinit(BSL_SigCtx_t *ctx);
 
 /**
- * Initialize signature context resources and set private key and variant.
- * @param[in,out] ctx pointer to hmac context struct to init and set
+ * Initialize verification using a key handle with the public verification key.
+ * @param[in,out] ctx signature context to initialize
  * @param[in] keyhandle handle for key to use.
- * The HMAC context keeps its own reference to this handle.
+ * The context acquires its own key reference and releases it during deinitialization.
  * @param[in] variant Signature variant to use.
  * @return 0 if successful
  */
@@ -501,8 +501,8 @@ int BSL_SigCtxVerify_Init(BSL_SigCtx_t *ctx, BSL_Crypto_KeyHandle_t keyhandle, B
 
 /**
  * Input data to signature context.
- * @param[in,out] ctx pointer to hmac context struct to add data to
- * @param[in] data buffer containing data to sign
+ * @param[in,out] ctx initialized signature context
+ * @param[in] data buffer containing message bytes covered by the received signature
  * @param data_len length of incoming data buffer, which is internally limited to INT_MAX
  * @return 0 if successful
  */
@@ -512,22 +512,22 @@ int BSL_SigCtxVerify_DigestBuffer(BSL_SigCtx_t *ctx, const void *data, size_t da
 /**
  * Input data to signature context.
  * @param[in,out] ctx pointer to context struct to add data to
- * @param[in] reader sequential reader over data to sign
+ * @param[in] reader sequential reader over the message bytes to verify
  * @return 0 if successful
  */
 int BSL_SigCtxVerify_DigestSeq(BSL_SigCtx_t *ctx, BSL_SeqReader_t *reader);
 
 /**
- * Finalize the signature.
+ * Verify the supplied signature against all message bytes consumed by this context.
  * @param[in,out] ctx pointer to context struct to add data to
- * @param[out] signature The input buffer to verify against.
- * @return 0 if successful
+ * @param[in] signature Borrowed signature bytes to verify.
+ * @return BSL_SUCCESS for a valid signature, or an error for failure or mismatch.
  */
 int BSL_SigCtxVerify_Finalize(BSL_SigCtx_t *ctx, const BSL_Data_t *signature);
 
 /**
- * Deinitialize context resources.
- * @param[in,out] ctx pointer to context struct to add data to
+ * Release the crypto backend state and the acquired key reference.
+ * @param[in,out] ctx context to clear
  */
 void BSL_SigCtxVerify_Deinit(BSL_SigCtx_t *ctx);
 
