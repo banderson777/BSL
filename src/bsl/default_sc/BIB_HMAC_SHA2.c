@@ -578,7 +578,7 @@ int BSLX_BIB_Execute(BSL_LibCtx_t *lib, BSL_BundleRef_t *bundle, BSL_SecOper_t *
     }
     else
     {
-        // verify the existing tag
+        // RFC 9173 section 3.8: compare the received integrity result with the local HMAC.
         BSL_Data_t got_hmac = BSL_DATA_INIT_NULL;
 
         const BSL_Variant_t *result;
