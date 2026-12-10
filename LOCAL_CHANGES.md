@@ -13,6 +13,8 @@ repository's docs/ directory. This branch supports the native integration lab.
 ## Modified and added source/configuration
 
 - `src/bsl/sample_pp/PolicyParser.c`
+- `src/bsl/mock_bpa/decode.c`, `src/bsl/mock_bpa/encode.c` and
+  `test/test_MockBPA_Codecs.c` support the integer-zero SSP for `dtn:none`.
 
 `LOCAL_CHANGES.md` is also added for attribution. Source changes were reviewed and
 tested in the integration project; recorded historical validations refer to their

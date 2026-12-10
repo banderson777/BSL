@@ -69,6 +69,18 @@ int bsl_mock_decode_eid(const BSL_Data_t *encoded_bytes, BSL_HostEID_t *eid)
             m_string_t *ssp = &(obj->ssp.as_dtn);
             m_string_init(*ssp);
 
+            if (QCBORDecode_PeekNext(&dec, &decitem) == QCBOR_SUCCESS && decitem.uDataType == QCBOR_TYPE_INT64)
+            {
+                int64_t value;
+                QCBORDecode_GetInt64(&dec, &value);
+                if (QCBORDecode_GetError(&dec) != QCBOR_SUCCESS || value != 0)
+                {
+                    return 2;
+                }
+                m_string_set_cstr(*ssp, "none");
+                break;
+            }
+
             UsefulBufC buf;
             QCBORDecode_GetTextString(&dec, &buf);
             if (QCBOR_SUCCESS != QCBORDecode_GetError(&dec))

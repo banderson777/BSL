@@ -160,7 +160,23 @@ void test_bsl_mock_encode_bundle(void)
     MockBPA_Bundle_Deinit(&bundle);
 }
 
+TEST_CASE("820101") // Nonzero integer SSP
+TEST_CASE("820120") // Negative integer SSP
+void test_bsl_rejects_invalid_dtn_integer(const char *hexdata)
+{
+    BSL_Data_t data;
+    BSL_Data_Init(&data);
+    TEST_ASSERT_EQUAL_INT(0, BSL_TestUtils_DecodeBase16_cstr(&data, hexdata));
+    BSL_HostEID_t eid;
+    BSL_HostEID_Init(&eid);
+    TEST_ASSERT_NOT_EQUAL(0, bsl_mock_decode_eid(&data, &eid));
+    BSL_HostEID_Deinit(&eid);
+    BSL_Data_Deinit(&data);
+}
+
 TEST_CASE("8202820102")                   // IPN scheme
+TEST_CASE("820100")                       // dtn:none uses an integer SSP
+TEST_CASE("820163616263")                 // other DTN SSPs use text strings
 TEST_CASE("821A00010000A203426869041819") // unknown scheme with complex data
 void test_bsl_loopback_eid(const char *hexdata)
 {

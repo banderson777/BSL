@@ -45,6 +45,11 @@ static int bsl_mock_encode_eid_internal(QCBOREncodeContext *enc, const bsl_mock_
         {
             const m_string_t *ssp = &(obj->ssp.as_dtn);
 
+            if (m_string_size(*ssp) == 4 && memcmp(m_string_get_cstr(*ssp), "none", 4) == 0)
+            {
+                QCBOREncode_AddUInt64(enc, 0);
+                break;
+            }
             QCBOREncode_AddText(enc, (UsefulBufC) { .ptr = m_string_get_cstr(*ssp), .len = m_string_size(*ssp) });
             break;
         }
