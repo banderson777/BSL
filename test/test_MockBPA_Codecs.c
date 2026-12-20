@@ -168,6 +168,8 @@ void test_bsl_mock_encode_bundle(void)
 /**
  * BSL_51 and BSL_52 are satisfied by this
  */
+TEST_CASE("820100")                       // dtn:none
+TEST_CASE("8201692f2f6473742f737663")     // dtn://dst/svc
 TEST_CASE("8202820102")                   // IPN scheme
 TEST_CASE("821A00010000A203426869041819") // unknown scheme with complex data
 void test_bsl_loopback_eid(const char *hexdata)
@@ -254,5 +256,26 @@ void test_bsl_loopback_bundle(const char *hexdata)
 
     MockBPA_Bundle_Deinit(&bundle);
     BSL_Data_Deinit(&out_data);
+    BSL_Data_Deinit(&in_data);
+}
+
+TEST_CASE("820101")           // positive integer
+TEST_CASE("820120")           // negative integer
+TEST_CASE("8201f6")           // CBOR null
+TEST_CASE("820160")           // missing text SSP
+TEST_CASE("8201646e6f6e65")   // textual none
+TEST_CASE("8201656e6f6e6500") // embedded NUL
+TEST_CASE("8201d86400")       // tagged integer
+TEST_CASE("83010000")         // extra field
+TEST_CASE("82010000")         // trailing data
+void test_bsl_reject_invalid_dtn_ssp(const char *hexdata)
+{
+    BSL_Data_t in_data;
+    BSL_Data_Init(&in_data);
+    TEST_ASSERT_EQUAL_INT(0, BSL_TestUtils_DecodeBase16_cstr(&in_data, hexdata));
+    BSL_HostEID_t eid;
+    BSL_HostEID_Init(&eid);
+    TEST_ASSERT_NOT_EQUAL(0, bsl_mock_decode_eid(&in_data, &eid));
+    BSL_HostEID_Deinit(&eid);
     BSL_Data_Deinit(&in_data);
 }

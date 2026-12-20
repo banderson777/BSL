@@ -32,6 +32,7 @@
 #include "bsl/BPSecLib_Private.h"
 
 #include <netinet/in.h>
+#include <string.h>
 
 /// Match ::BSL_CBOR_Encode_f signature.
 static int bsl_mock_encode_eid_internal(QCBOREncodeContext *enc, const bsl_mock_eid_t *obj)
@@ -45,7 +46,15 @@ static int bsl_mock_encode_eid_internal(QCBOREncodeContext *enc, const bsl_mock_
         {
             const m_string_t *ssp = &(obj->ssp.as_dtn);
 
-            QCBOREncode_AddText(enc, (UsefulBufC) { .ptr = m_string_get_cstr(*ssp), .len = m_string_size(*ssp) });
+            const char *text = m_string_get_cstr(*ssp);
+            if (m_string_size(*ssp) == 4 && memcmp(text, "none", 4) == 0)
+            {
+                QCBOREncode_AddUInt64(enc, 0);
+            }
+            else
+            {
+                QCBOREncode_AddText(enc, (UsefulBufC) { .ptr = text, .len = m_string_size(*ssp) });
+            }
             break;
         }
         case BSL_MOCK_EID_IPN:

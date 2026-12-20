@@ -35,6 +35,7 @@
 #include <qcbor/qcbor_spiffy_decode.h>
 
 #include <netinet/in.h>
+#include <string.h>
 
 int bsl_mock_decode_eid(const BSL_Data_t *encoded_bytes, BSL_HostEID_t *eid)
 {
@@ -51,7 +52,11 @@ int bsl_mock_decode_eid(const BSL_Data_t *encoded_bytes, BSL_HostEID_t *eid)
                      QCBOR_DECODE_MODE_NORMAL);
 
     QCBORItem decitem;
-    QCBORDecode_EnterArray(&dec, NULL);
+    QCBORDecode_EnterArray(&dec, &decitem);
+    if (QCBORDecode_GetError(&dec) != QCBOR_SUCCESS || decitem.val.uCount != 2)
+    {
+        return 2;
+    }
 
     QCBORDecode_GetUInt64(&dec, &(obj->scheme));
     if (QCBOR_SUCCESS != QCBORDecode_GetError(&dec))
@@ -69,14 +74,28 @@ int bsl_mock_decode_eid(const BSL_Data_t *encoded_bytes, BSL_HostEID_t *eid)
             m_string_t *ssp = &(obj->ssp.as_dtn);
             m_string_init(*ssp);
 
-            UsefulBufC buf;
-            QCBORDecode_GetTextString(&dec, &buf);
-            if (QCBOR_SUCCESS != QCBORDecode_GetError(&dec))
+            // RFC 9171 section 4.2.5.1.1 reserves unsigned zero for dtn:none.
+            // Keep the URI representation internally and reject alternate SSP encodings.
+            if (QCBORDecode_GetNext(&dec, &decitem) != QCBOR_SUCCESS
+                || QCBORDecode_GetNthTag(&dec, &decitem, 0) != CBOR_TAG_INVALID64)
             {
                 return 2;
             }
-
-            if (buf.len > 0)
+            if (decitem.uDataType == QCBOR_TYPE_INT64 && decitem.val.int64 == 0)
+            {
+                m_string_set_cstr(*ssp, "none");
+                break;
+            }
+            if (decitem.uDataType != QCBOR_TYPE_TEXT_STRING)
+            {
+                return 2;
+            }
+            const UsefulBufC buf = decitem.val.string;
+            if (buf.len == 0 || memchr(buf.ptr, 0, buf.len)
+                || (buf.len == 4 && memcmp(buf.ptr, "none", 4) == 0))
+            {
+                return 2;
+            }
             {
                 // workaround for https://github.com/P-p-H-d/mlib/issues/148
                 m_bstring_t tmp;
@@ -149,7 +168,7 @@ int bsl_mock_decode_eid(const BSL_Data_t *encoded_bytes, BSL_HostEID_t *eid)
     }
 
     QCBORDecode_ExitArray(&dec);
-    if (QCBOR_SUCCESS != QCBORDecode_GetError(&dec))
+    if (QCBOR_SUCCESS != QCBORDecode_Finish(&dec))
     {
         return 2;
     }
